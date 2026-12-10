@@ -212,7 +212,7 @@ Step into the boots of the **hooded operator (`1nc0gn30`)**. Walk through 11 spr
 * **Precision Timing Bar**: Hit the sweet spot for 1.5× critical strikes and bonus energy.
 * **Reflective Shield Mechanics**: Certain bosses (like the Red Copy `03ng0cn1`) memorize your command history. Repeating actions triggers immediate reflection back onto your squad.
 * **Kernel Module Skill Tree**: Earn kernel points every 4 levels to unlock *Overflow, Race Window, Heap Spray, Airgap, Honeypot,* and *JIT Compilation*.
-* **Quorum Ultimate**: When the battle reaches its climax, summon the 21 sovereign skybeams for an unblockable multi-node orbital strike.
+* **Quorum Complete**: When the battle reaches its climax, summon the 21 sovereign skybeams for an unblockable multi-node orbital strike.
 
 ---
 
