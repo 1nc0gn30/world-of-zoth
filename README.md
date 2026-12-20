@@ -1,7 +1,9 @@
 <div align="center">
 
 # ⚡ WORLD OF ZOTH
-### A 3D Lattice Cyber-RPG · The Sovereign 1nc0gn30 & GhostByte Saga (v2.5 GhostByte AI Edition)
+### A 3D Lattice Cyber-RPG · The Sovereign 1nc0gn30 & GhostByte Saga
+
+The public site header is **v2.6**. This tree is the v2.5 GhostByte edition plus the v04 title stills, the mood system, and the Android shell. Play it at [world-of-zoth.netlify.app](https://world-of-zoth.netlify.app/) and read the showcase at [zoth-tech.netlify.app/world](https://zoth-tech.netlify.app/world).
 
 [![Version](https://img.shields.io/badge/version-v2.5_ghostbyte_ai_edition-00d5ff?style=for-the-badge&logo=target)](https://github.com/1nc0gn30/world-of-zoth)
 [![Companion](https://img.shields.io/badge/guide-3d_ghostbyte_neural_vo-32ff85?style=for-the-badge)](https://nullai.tech/team)
