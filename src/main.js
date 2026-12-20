@@ -3,7 +3,9 @@ import * as THREE from 'three';
 import { initRender, draw, scene, camera, U, postU, NW, NH } from './render.js';
 import { loadAll, Billboard, AG, frameCanvas, IMGS } from './sprites.js';
 import { buildZones, collide, lifeStep } from './world.js';
-import { initInput, IN, axis, took, endFrame, press, pollPad } from './input.js';
+import { initInput, IN, CTL, axis, camAxis, took, endFrame, press, pollPad, resetInputLocks, saveControls, resetControls, isTouchActive } from './input.js';
+import { initMoods, MOOD_FILTERS, getMoodState, setMood, setMoodIntensity, cycleMood } from './moods.js';
+import { initUxShell, syncUxShell, isModalOpen, openMoodModal, openControlsModal, openFastTravelModal, openCodexModal, enterPhotoMode, isPhotoMode, closeTopMenu, classifyInteract, showSavePill, pushFeedbackChip } from './ux_shell.js';
 import { initHud3 } from './hud3.js';
 import { initCine } from './cine.js';
 import { initTut } from './tut3.js';
@@ -11,7 +13,7 @@ import { initLabs } from './labs.js';
 import { initHouse } from './house.js';
 import { initForge } from './forge.js';
 import { ZPAL, spriteCanvas } from './zgl.js';
-import { initAudio, music, sfx, AU, renderLog } from './audio.js';
+import { initAudio, music, sfx, AU, renderLog, setDistrictDrone, armAudioGestureUnlock } from './audio.js';
 import { initFX, updateFX, burst, dissolve, particle, ringFx, enemyMesh, animEnemy, FX } from './fx.js';
 import { segs, ring, latMat } from './geo.js';
 import * as UI from './ui.js';
@@ -35,6 +37,7 @@ addEventListener('resize',fit); fit();
 const toCanvas=e=>{ const r=screen.getBoundingClientRect(); return {x:(e.clientX-r.left)/r.width*960, y:(e.clientY-r.top)/r.height*540}; };
 initRender(glc); UI.initUI(screen); initInput(screen,toCanvas); initFX(scene); G.scene=scene; G.camera=camera;
 ['keydown','pointerdown'].forEach(ev=>addEventListener(ev,()=>{ initAudio(); },{capture:true}));
+armAudioGestureUnlock();
 // ---------------- state helpers used by dialogue/battle ----------------
 Object.assign(G,{
   qhas:k=>!!G.quests[k], qstep:k=>G.quests[k]?G.quests[k].step:-1, qdone_:k=>!!(G.quests[k]&&G.quests[k].done),
@@ -43,7 +46,7 @@ Object.assign(G,{
   _refresh(){ if(G.rebuildNPCs&&G.mode!=='battle') G.rebuildNPCs(); },
   qdone(k){ G.qstart(k); G.quests[k].done=true; G.toast('[done] '+QUESTS[k].title,P.GD); sfx('win'); },
   flag(k,v=1){ G.flags[k]=v; }, isFlag:k=>!!G.flags[k],
-  give(it,n=1){ G.inv[it]=(G.inv[it]||0)+n; G.toast(`+${n} ${ITEMS[it].name}`,P.GD); sfx('loot'); },
+  give(it,n=1){ G.inv[it]=(G.inv[it]||0)+n; G.toast(`+${n} ${ITEMS[it].name}`,P.GD); pushFeedbackChip(`+${n} ${ITEMS[it].name}`,'pickup'); sfx('pickup'); },
   take(it,n=1){ G.inv[it]=Math.max(0,(G.inv[it]||0)-n); }, has:it=>(G.inv[it]||0)>0,
   inParty:id=>G.roster.includes(id), active:()=>G.activeL.filter(id=>G.roster.includes(id)),
   recruit(id){ if(G.roster.includes(id)) return; const me=G.party.me; G.party[id]={lvl:me.lvl,xp:0,hp:0,en:0}; const s=G.stats(id); G.party[id].hp=s.mhp; G.party[id].en=s.men; G.roster.push(id);
@@ -70,8 +73,10 @@ Object.assign(G,{
   holderOf(k){ const it=ITEMS[k]; return it&&it.slot&&G.roster.find(id=>(G.equip[id]||{})[it.slot]===k); },
   nextXP:l=>9+(l-1)*24+(l-1)*(l-1)*5,
   gainXP(ids,xp){ const skM=1+((G.flags&&Array.isArray(G.flags.active_skulls))?G.flags.active_skulls.length*0.5:0); xp=Math.round(xp*skM); const ups=[]; ids.forEach(id=>{ const m=G.party[id]; if(m.lvl>=30){ m.xp=0; return; } m.xp+=xp; while(m.lvl<30&&m.xp>=G.nextXP(m.lvl)){ m.xp-=G.nextXP(m.lvl); const a=G.stats(id); m.lvl++; const b=G.stats(id); m.hp=Math.min(b.mhp,m.hp+(b.mhp-a.mhp)+10); m.en=b.men;
-      let learn=null; for(const k of PARTY_BASE[id].skills) if(SKILLS[k].lvl===m.lvl) learn=SKILLS[k].name; ups.push({name:PARTY_BASE[id].name,lvl:m.lvl,learn}); if(id==='me'&&m.lvl%4===0) G.toast('+1 kernel module point (menu > mods)',P.GD); } }); G.checkAch&&G.checkAch(); return ups; },
-  healAll(){ G.roster.forEach(id=>{ const s=G.stats(id); G.party[id].hp=s.mhp; G.party[id].en=s.men; }); G.toast('party restored',P.GD); },
+      let learn=null; for(const k of PARTY_BASE[id].skills) if(SKILLS[k].lvl===m.lvl) learn=SKILLS[k].name; ups.push({name:PARTY_BASE[id].name,lvl:m.lvl,learn}); if(id==='me'&&m.lvl%4===0) G.toast('+1 kernel module point (menu > mods)',P.GD); } }); if(xp>0) pushFeedbackChip(`+${xp} XP`,'xp'); ups.forEach(u=>pushFeedbackChip(`★ LV ${u.lvl} ${u.name}`,'xp')); if(ups.length) sfx('levelup'); G.checkAch&&G.checkAch(); return ups; },
+  healAll(){ G.roster.forEach(id=>{ const s=G.stats(id); G.party[id].hp=s.mhp; G.party[id].en=s.men; }); G.toast('party restored',P.GD); pushFeedbackChip('+ FULL HP/EN RESTORED','heal'); },
+  getQuickHealInfo(){ const ids=G.active(); if(!ids.length) return {needed:false}; const candidates=ids.map(id=>{ const m=G.party[id], s=G.stats(id); return {id,m,s,ratio:s.mhp>0?m.hp/s.mhp:1}; }).filter(c=>c.ratio<0.5); if(!candidates.length) return {needed:false}; const tgt=candidates.find(c=>c.id==='me')||candidates.sort((a,b)=>a.ratio-b.ratio)[0]; const healItems=Object.entries(G.inv).filter(([k,n])=>n>0&&ITEMS[k]&&ITEMS[k].use==='heal').sort((a,b)=>(ITEMS[a[0]].v||0)-(ITEMS[b[0]].v||0)); if(!healItems.length) return {needed:false}; const [itemKey,count]=healItems[0]; const it=ITEMS[itemKey]; return {needed:true,targetId:tgt.id,targetName:PARTY_BASE[tgt.id].name,hp:tgt.m.hp,mhp:tgt.s.mhp,hpPct:Math.max(1,Math.round(tgt.ratio*100)),itemKey,itemName:it.name,healAmt:it.v||35,count}; },
+  quickHeal(){ const info=G.getQuickHealInfo(); if(!info||!info.needed||!info.itemKey) return false; const m=G.party[info.targetId], s=G.stats(info.targetId); const before=m.hp; m.hp=Math.min(s.mhp,m.hp+info.healAmt); const gained=Math.max(0,m.hp-before); G.take(info.itemKey,1); sfx('heal'); G.toast(`+${gained} HP (${info.itemName} > ${info.targetName})`,'#34d399'); pushFeedbackChip(`+${gained} HP · ${info.itemName}`,'heal'); return true; },
   sfx, shake(v){ G.shakeT=Math.max(G.shakeT,v); }, flashFx(v){ G.flashT=Math.max(G.flashT,v); }, glitch(v){ G.glitchT=Math.max(G.glitchT,v); },
   toast(t,c=P.BONE){ G.toasts.push({t,c,life:3.2}); if(G.toasts.length>5) G.toasts.shift(); },
   stepText(k){ if(QDEF[k]&&G.Q){ const t=G.Q.stepText(k); if(t) return t; } const q=G.quests[k], Q=QUESTS[k]; if(!q) return ''; let s=Q.steps[Math.min(q.step,Q.steps.length-1)];
@@ -84,6 +89,8 @@ async function boot(){
   initCine(G,{scene,camera,enterZone,Billboard,AG,PARTY_BASE,player:()=>player}); initTut(G,{player:()=>player}); initLabs(G); initHouse(G,{scene,applyLook:()=>applyLook()}); initForge(G);
   initGhostByte(G,{scene,player:()=>player,postU});
   initMissions(G,{scene,player:()=>player});
+  initMoods(G,sfx);
+  initUxShell(G);
   G.enterZone=enterZone; G.Billboard=Billboard;
   try{ G.cosmetics=JSON.parse(localStorage.getItem('woz.cos')||'{}'); }catch(e){ G.cosmetics={}; }
   G.goZone=(id,x,z,yaw)=>transition(()=>enterZone(id,false,x,z,yaw));
@@ -138,6 +145,7 @@ function enterZone(id,silent=false,sx,sz,syaw){
   if(id==='fiber'&&G.flags.fiber_gold) z.objs.gold(); if(id==='clock') z.objs.clockT.run=!!G.flags.clock_run;
   G.rebuildNPCs(); rebuildFoes(); G.grace=1.5; G.onZone3&&G.onZone3(); if(G.Q) G.Q.onZone(id);
   G.missions&&G.missions.spawnZoneShards(id);
+  setDistrictDrone(id);
   if(!silent){ G.banner={t0:G.t,t:0,name:z.name,sub:z.sub}; music(z.music); U.pulse2.value.set(p.x,0,p.z,U.time.value); G.glitch(.4); }
 }
 G.rebuildNPCs=function(){
@@ -238,8 +246,10 @@ G.endBattle=function(B){
 G.dialog=function(id,cb){ const d=DLG[id]; if(!d) return; G.D={id,d,node:'a',typed:0,sel:0,cb,t:0}; G.prevMode=G.mode==='dialog'?G.prevMode:G.mode; G.mode='dialog'; enterNode(); };
 function enterNode(){ const D=G.D, n=D.d[D.node]; D.typed=0; D.sel=0; D.t=0; if(n.do) n.do(G); D.choices=n.ch?n.ch.filter(c=>!c[3]||c[3](G)):null; }
 function advance(next){ const D=G.D; if(next){ D.node=next; enterNode(); return; } G.D=null; G.mode=G.prevMode==='battle'&&G.B?'battle':'explore'; if(G.mode==='battle'){ } if(D.cb) D.cb(); if(G.mode==='explore'&&G.pendingEnding){ } }
+G.closeDialog=()=>{ if(!G.D) return; const cb=G.D.cb; const prev=G.prevMode==='battle'&&G.B?'battle':'explore'; G.D=null; G.mode=prev; if(cb) cb(); };
 function updateDialog(dt){ const D=G.D, n=D.d[D.node]; D.t+=dt; const len=n.t.length; const before=Math.floor(D.typed); D.typed=Math.min(len,D.typed+dt*48); if(Math.floor(D.typed)>before && Math.floor(D.typed)%3===0 && n.t[Math.floor(D.typed)]!==' ') sfx('talk');
   const done=D.typed>=len;
+  if(took('back')||took('pause')){ sfx('cancel'); G.closeDialog(); return; }
   if(done && D.choices){ if(took('up')){ D.sel=(D.sel+D.choices.length-1)%D.choices.length; sfx('move'); } if(took('down')){ D.sel=(D.sel+1)%D.choices.length; sfx('move'); }
     for(let i=1;i<=4;i++) if(took('n'+i)&&i<=D.choices.length){ D.sel=i-1; pick(); return; } }
   if(took('confirm')||(IN.clicks.length&&!D.choices)){ if(!done){ D.typed=len; return; } if(D.choices){ pick(); return; } sfx('blip'); advance(n.n); }
@@ -300,7 +310,7 @@ function updateSleep(dt){ G.slT+=dt; const t=G.slT; player.pose=t<.8?'kneel':'sl
   if(t>4.2){ G.fadeV=Math.max(0,1-(t-4.2)); } if(t>5.2){ player.pose=null; G.mode='explore'; G.slDone=0; G.fadeV=0; music(G.zone.music); G.toast('> 06:12   morning. the swarms came back.',P.DG); } }
 // ---------------- save / load ----------------
 function saveGame(quiet){ const p=player.group.position; const s={v:1,zone:G.zoneId,x:p.x,z:p.z,yaw:player.facing,party:G.party,roster:G.roster,active:G.activeL,inv:G.inv,bits:G.bits,quests:G.quests,flags:G.flags,defeated:[...G.defeated],equip:G.equip,mods:G.mods,time:Date.now(),v2:1};
-  try{ localStorage.setItem(SAVE_KEY,JSON.stringify(s)); if(!quiet) G.toast('[ok] saved',P.GD); sfx('save'); return true; }catch(e){ G.toast('save failed',P.RED); return false; } }
+  try{ localStorage.setItem(SAVE_KEY,JSON.stringify(s)); if(!quiet) G.toast('[ok] saved',P.GD); showSavePill('Saved'); sfx('save'); return true; }catch(e){ G.toast('save failed',P.RED); return false; } }
 function hasSave(){ try{ return !!localStorage.getItem(SAVE_KEY); }catch(e){ return false; } }
 function loadGame(){ let s; try{ s=JSON.parse(localStorage.getItem(SAVE_KEY)); }catch(e){} if(!s) { G.toast('no save found'); return false; }
   Object.assign(G,{party:s.party,roster:s.roster,activeL:s.active,inv:s.inv,bits:s.bits,quests:s.quests,flags:s.flags,defeated:new Set(s.defeated),equip:s.equip||{},mods:s.mods||{}});
@@ -311,7 +321,8 @@ G.saveGame=saveGame; G.loadGame=loadGame;
 // ---------------- shop ----------------
 G.openShop=()=>{ G.shop={sel:0}; G.mode='shop'; };
 function updateShop(){ const S=G.shop; if(took('up')){ S.sel=(S.sel+SHOP.length)%(SHOP.length+1); } if(took('down')) S.sel=(S.sel+1)%(SHOP.length+1);
-  if(took('back')||took('pause')){ G.mode='explore'; G.shop=null; sfx('cancel'); return; }
+  if(IN.clicks.length){ const c=IN.clicks[0]; const shH=60+SHOP.length*36+30; if(c.x<250||c.x>710||c.y<20||c.y>20+shH){ IN.clicks.length=0; G.mode='explore'; G.shop=null; sfx('cancel'); resetInputLocks(); return; } }
+  if(took('back')||took('pause')){ G.mode='explore'; G.shop=null; sfx('cancel'); resetInputLocks(); return; }
   if(took('confirm')) shopBuy(S.sel); }
 function shopBuy(i){ if(i>=SHOP.length){ G.mode='explore'; G.shop=null; return; } const k=SHOP[i], it=ITEMS[k]; if(it.slot&&G.has(k)){ G.toast('already owned'); sfx('cancel'); return; }
   if(G.bits<it.price){ G.toast('not enough bits',P.ASH); sfx('cancel'); return; } G.bits-=it.price; G.give(k,1); }
@@ -320,16 +331,39 @@ function drawShop(t){ const S=G.shop, x=250, y=20, w=460; UI.box(x,y,w,60+SHOP.l
     UI.text('> '+it.name+(it.slot&&G.has(k)?'  [owned]':''),x+16,yy,sel?P.GD:P.BONE); UI.text(it.price+' bits',x+w-16,yy,P.DG,1,'right'); UI.text(it.desc,x+30,yy+15,P.DG); UI.hit(x+8,yy-4,w-16,34,()=>{ S.sel=i; shopBuy(i); }); });
   const yy=y+52+SHOP.length*36; UI.text((S.sel===SHOP.length?'> ':'  ')+'leave',x+16,yy,S.sel===SHOP.length?P.GD:P.BONE); UI.hit(x+8,yy-4,w-16,22,()=>{ G.mode='explore'; G.shop=null; }); }
 // ---------------- pause menu ----------------
-const TABS=['quests','party','items','mods','story','log','system'];
-function openMenu(tab=0){ G.menu={tab,sel:0}; G.mode='menu'; sfx('confirm'); }
-function sysOpts(){ return [['save game',()=>saveGame()],['interactive 20-district world atlas & warp',()=>{ G.menu=null; G.openDistrictAtlas(); }],['galaga: skybeam interceptor (mini-game #22)',()=>{ G.menu=null; G.startInterceptor(); }],['theatrical cinema screening room (12 movies)',()=>{ G.menu=null; G.openCinemaHub(); }],['cyber-pong vs 03ng0cn1 (mini-game #21)',()=>{ G.menu=null; G.startCyberPong(); }],['3d material & surface shader studio',()=>{ G.menu=null; G.openTextureStudio(); }],['sovereign master control center (95 tools)',()=>{ G.menu=null; G.openMasterHub(); }],['16-hour marathon credits monument',()=>{ G.menu=null; G.openCredits(); }],['watch movie commercials (12 episodes)',()=>{ G.menu=null; G.openCommercial(0); }],[`game speed multiplier ([V] key): ${(G.gameSpeed||1).toFixed(1)}x`,()=>G.cycleSpeed&&G.cycleSpeed()],['pantheon union skills & 22-crew resonance',()=>{ G.menu=null; G.openUnionSkills(); }],['morse, binary & hex cipher translator',()=>{ G.menu=null; G.openTranslator(); }],['sovereign operator id card & png badge',()=>{ G.menu=null; G.openIDCard(); }],['breakout: firewall brick breaker (mini #19)',()=>{ G.menu=null; G.startBreakout(); }],['complete item & relic compendium (itemdex)',()=>{ G.menu=null; G.openItemDex(); }],['snake: fiber worm protocol (mini #20)',()=>{ G.menu=null; G.startWormGame(); }],['asteroids: 360° debris field (mini #18)',()=>{ G.menu=null; G.startAsteroids(); }],['custom dialogue & story scene creator',()=>{ G.menu=null; G.openSceneMaker(); }],['sovereign command wheel (12-node radial)',()=>{ G.menu=null; G.openQuickWheel(); }],['sovereign relic capsule machine (100% free)',()=>{ G.menu=null; G.openRelicCapsules(); }],['19-district world tour autopilot',()=>{ G.menu=null; G.openWorldTour(); }],['packet alchemy / 2048 bit merger (mini #17)',()=>{ G.menu=null; G.startBitMerge(); }],['tactical combat log & damage analyzer',()=>{ G.menu=null; G.openCombatLog(); }],['zgl 3d world & prop blueprint studio',()=>{ G.menu=null; G.openBlueprintStudio(); }],['endless boss survival gauntlet (wave ∞)',()=>{ G.menu=null; G.openEndlessBoss(); }],['vector tank cyber-arena (mini-game #16)',()=>{ G.menu=null; G.startVectorTank(); }],['companion training regimen & stat gym',()=>{ G.menu=null; G.openGym(); }],['lattice news wire & underground bbs (18)',()=>{ G.menu=null; G.openBBS(); }],['engine & webgl telemetry profiler',()=>{ G.menu=null; G.openProfiler(); }],['interactive quest flowchart & graph',()=>{ G.menu=null; G.openQuestGraph(); }],['signal tower rhythm sync (4-track)',()=>{ G.menu=null; G.startRhythm(); }],['zk hexadecimal vault cracker (8 vaults)',()=>{ G.menu=null; G.openVaultCracker(); }],['ai vs ai battle spectator & wager arena',()=>{ G.menu=null; G.openSpectator(); }],['relic custom naming & engraving anvil',()=>{ G.menu=null; G.openEngrave(); }],['rgb phosphor palette & theme forger',()=>{ G.menu=null; G.openThemeForger(); }],['m100: sovereign 3d hall of fame',()=>{ G.menu=null; G.openHallOfFame(); }],['pantheon 32-card foil binder',()=>{ G.menu=null; G.openCardBinder(); }],['pantheon triad 3x3 card battler',()=>{ G.menu=null; G.startTriad(); }],['operator combat medal & ribbon rack (16)',()=>{ G.menu=null; G.openMedals(); }],['06:13 companion epilogue chronicles (22)',()=>{ G.menu=null; G.openEpilogues(); }],['procedural dungeon seed lab',()=>{ G.menu=null; G.openSeedLab(); }],['sovereign pirate radio tuner (6 fm)',()=>{ G.menu=null; G.openRadio(); }],['battle mutators & challenge skulls (6)',()=>{ G.menu=null; G.openSkulls(); }],['world npc directory & 1-click warp (21)',()=>{ G.menu=null; G.openDirectory(); }],['cybernetic kernel implant lab (9)',()=>{ G.menu=null; G.openImplants(); }],['sub-lattice sonar mine sweeper (6x6)',()=>{ G.menu=null; G.startSonarSweep(); }],['sprite & animation frame studio (22)',()=>{ G.menu=null; G.openSpriteStudio(); }],['achievement trophy case & stipends',()=>{ G.menu=null; G.openTrophyCase(); }],['lattice stock & bit staking exchange',()=>{ G.menu=null; G.openExchange(); }],['chrono-orrery planetary puzzle (5 rings)',()=>{ G.menu=null; G.startOrrery(); }],['sovereign cutscene & dialogue theater',()=>{ G.menu=null; G.openTheater(); }],['cyber-familiar pet companions (6)',()=>{ G.menu=null; G.openPets(); }],['custom battle arena & encounter builder',()=>{ G.menu=null; G.openEncounterBuilder(); }],['tactical contract board v2 (streaks)',()=>{ G.menu=null; G.openContracts(); }],['safehouse 11-cabinet arcade hub',()=>{ G.menu=null; G.openArcade(); }],['hostile ai behavior & intent movedex',()=>{ G.menu=null; G.openMoveDex(); }],['squad gear loadouts & auto-optimizer',()=>{ G.menu=null; G.openLoadouts(); }],['fiber-optic laser mirror router (6x6)',()=>{ G.menu=null; G.startLasers(); }],['protocol resonance matrix (5x5 chords)',()=>{ G.menu=null; G.openResonance(); }],['operator call-sign & hud banner studio',()=>{ G.menu=null; G.openBannerStudio(); }],['quantum wave-collapse 5x5 puzzle',()=>{ G.menu=null; G.startCollapse(); }],['06:12 incident forensic timeline (10 epochs)',()=>{ G.menu=null; G.openTimeline(); }],['pantheon 3-wave survival raids (4)',()=>{ G.menu=null; G.openRaid(); }],['east gate firewall defender (arcade)',()=>{ G.menu=null; G.startDefender(); }],['sovereign soundboard & voice studio',()=>{ G.menu=null; G.openSoundboard(); }],['protocol skill mastery bench (+1 to +3)',()=>{ G.menu=null; G.openSkillMastery(); }],['blender 3d wireframe mesh inspector (17)',()=>{ G.menu=null; G.openMeshViewer(); }],['memory trench core-dump defragmenter',()=>{ G.menu=null; G.startDefrag(); }],['save slot manager & base64 backup',()=>{ G.menu=null; G.openSaveManager(); }],['06:12 daily seeded challenge run',()=>{ G.menu=null; G.openDailyChallenge(); }],[`06:12 nightmare mode (1.5x foes · 2x loot): ${G.settings.nightmare?'ON':'OFF'}`,()=>{ G.settings.nightmare=!G.settings.nightmare; G.toast('06:12 Nightmare Mode: '+(G.settings.nightmare?'ON (1.5x Foes, 2x Loot)':'OFF'),G.settings.nightmare?P.RED:P.GD); }],['operator career telemetry ledger',()=>{ G.menu=null; G.openLedger(); }],['companion combo & overdrive codex',()=>{ G.menu=null; G.openCombos(); }],['physarum slime mould router',()=>{ G.menu=null; G.startRouter(); }],['neko underground black market',()=>{ G.menu=null; G.openBlackMarket(); }],['apex boss practice laboratory',()=>{ G.menu=null; G.openBossLab(); }],['crt shader & scanline studio',()=>{ G.menu=null; G.openShaderStudio(); }],['8-bit chiptune loop composer',()=>{ G.menu=null; G.openComposer(); }],['boss trophy & lore museum',()=>{ G.menu=null; G.openMuseum(); }],['lattice weather radar & storm buffs',()=>{ G.menu=null; G.openWeather(); }],['tactical squad formation & stances',()=>{ G.menu=null; G.openFormation(); }],['signal frequency & morse decoder',()=>{ G.menu=null; G.startDecoder(); }],['22-agent sovereign dossier cards',()=>{ G.menu=null; G.openDossiers(); }],['speedrun split tracker (acts i-vi)',()=>{ G.menu=null; G.openSplits(); }],['hilbert packet runner (3d mini-game)',()=>{ G.menu=null; G.startRunner(); }],['zero-knowledge 4x4 cipher grid',()=>{ G.menu=null; G.startCipher(); }],['safehouse jukebox & waveform visualizer',()=>{ G.menu=null; G.openJukebox(); }],['custom keybind & controller remapper',()=>{ G.menu=null; G.openKeybinds(); }],['combat dojo & dps sandbox',()=>{ G.menu=null; G.openDojo(); }],['zero-knowledge relic synthesizer',()=>{ G.menu=null; G.openSynth(); }],['hermetic datacube archive (15 logs)',()=>{ G.menu=null; G.openDatacubes(); }],['companion affinity & bond matrix',()=>{ G.menu=null; G.openBonds(); }],['operator title badges & showcase',()=>{ G.menu=null; G.openTitles(); }],[`ai battle tactics: ${['manual','companion: breach','companion: support','full squad: auto'][G.aiTactic||0]}`,()=>{ G.aiTactic=((G.aiTactic||0)+1)%4; G.toast('AI Battle Tactics: '+['MANUAL','COMPANION: BREACH','COMPANION: SUPPORT','FULL SQUAD: AUTO'][G.aiTactic],P.GD); }],[`3d mission guide trail: ${G.trailOn!==false?'on':'off'}`,()=>{ G.trailOn=G.trailOn===false; G.toast('mission guide trail: '+(G.trailOn?'on':'off'),P.GD); }],['3d photo mode & postcard studio',()=>{ G.menu=null; G.openPhotoMode(); }],[`hud crt phosphor: ${G.themeName?G.themeName():'gold 1nc0gn30'}`,()=>G.cycleTheme&&G.cycleTheme()],[`speedrun & telemetry hud: ${G.settings.telemetry?'on':'off'}`,()=>{ G.settings.telemetry=!G.settings.telemetry; }],['district elite bounties (10)',()=>{ G.menu=null; G.openBounties(); }],['the infinite stack (rogue-lite)',()=>{ G.menu=null; G.startStack(); }],['pantheon boss rush trial',()=>{ G.menu=null; G.openBossRush(); }],['gear overclocking bench (+1 to +5)',()=>{ G.menu=null; G.openReforge(); }],['hostile bestiary & protocols',()=>{ G.menu=null; G.openBestiary(); }],['crew campfire banter (synergy)',()=>{ G.menu=null; G.openBanter(); }],['new game+ (cycle 06:13 / 06:14 singularity)',()=>{ G.menu=null; G.openSingularity(); }],['story codex (5 acts)',()=>{ G.menu.tab=4; G.menu.sel=0; }],['ai forge (optional, your key)',()=>{ G.menu=null; G.openForge(); }],['map',()=>{ G.menu=null; G.mode='explore'; G.hud3.open(); }],['replay intro',()=>{ G.menu=null; G.mode='explore'; G.playCine('intro'); }],...(G.tut&&G.tut.on?[['skip tutorial',()=>{ G.skipTut(); }]]:[]),['load game',()=>loadGame()],...(G.isFlag('fasttravel')?[['fast travel (mercury)',()=>{ G.menu=null; G.mode='explore'; talkTo({id:'mercury'}); }]]:[]),[`large text: ${G.settings.large?'on':'off'}`,()=>{ G.settings.large=!G.settings.large; }],[`music: ${G.settings.music?'on':'off'}`,()=>{ G.settings.music=!G.settings.music; AU.musicOn=G.settings.music; if(AU.music) AU.music.gain.value=G.settings.music?.55:0; }],
-  [`sfx: ${G.settings.sfx?'on':'off'}`,()=>{ G.settings.sfx=!G.settings.sfx; AU.on=G.settings.sfx; }],[`timed strikes: ${G.settings.noTiming?'off (auto)':'on'}`,()=>{ G.settings.noTiming=!G.settings.noTiming; }],['quit to title',()=>{ G.menu=null; G.mode='title'; G.titleT=0; music('title'); }],['resume',()=>{ G.menu=null; G.mode='explore'; }]]; }
+const TABS=['quests','party','items','mods','story','log','pause'];
+function openMenu(tab=6){ G.menu={tab,sel:0}; G.mode='menu'; sfx('confirm'); }
+G.openMenu=openMenu;
+function sysOpts(){ const ms=getMoodState(); const obj=G.getObjectiveSummary?G.getObjectiveSummary():null; const qHint=obj?`: ${obj.title}${obj.hasTarget&&typeof obj.dist==='number'?` (${obj.dist}m ${obj.cardinal})`:''}`:''; return [
+  ['Resume Game',()=>{ G.menu=null; G.mode='explore'; resetInputLocks(); }],
+  ['📖 Codex (Quests · Bestiary · Districts)',()=>{ G.menu=null; G.mode='explore'; openCodexModal(); }],
+  [`Active Quest & Waypoint${qHint}`,()=>{ G.trailOn=true; G.scanT=Math.max(G.scanT||0,3); G.menu.tab=0; G.menu.sel=0; }],
+  ['⚡ Fast Travel (Discovered Districts)',()=>{ G.menu=null; G.mode='explore'; openFastTravelModal(); }],
+  ['World Map & District Atlas',()=>{ G.menu=null; G.mode='explore'; G.hud3.open(); }],
+  [`Graphics Mood Filters: ${ms.name} (${Math.round(ms.intensity*100)}%)`,()=>{ openMoodModal(); }],
+  ['📸 Photo Mode (Hide HUD)',()=>{ enterPhotoMode(); }],
+  ['Controls & Dual-Stick Settings',()=>{ openControlsModal(); }],
+  ['Save Game',()=>saveGame()],
+  [`music: ${G.settings.music?'on':'off'}`,()=>{ G.settings.music=!G.settings.music; AU.musicOn=G.settings.music; if(AU.music) AU.music.gain.value=G.settings.music?.55:0; }],
+  [`sfx: ${G.settings.sfx?'on':'off'}`,()=>{ G.settings.sfx=!G.settings.sfx; AU.on=G.settings.sfx; }],
+  [`large text: ${G.settings.large?'on':'off'}`,()=>{ G.settings.large=!G.settings.large; }],
+  [`timed strikes: ${G.settings.noTiming?'off (auto)':'on'}`,()=>{ G.settings.noTiming=!G.settings.noTiming; }],
+  ...(G.tut&&G.tut.on?[['skip tutorial',()=>{ G.skipTut(); }]]:[]),
+  ['load game',()=>loadGame()],
+  ['quit to title',()=>{ G.menu=null; G.mode='title'; G.titleT=0; music('title'); resetInputLocks(); }],
+  ['interactive 20-district world atlas & warp',()=>{ G.menu=null; G.openDistrictAtlas(); }],['galaga: skybeam interceptor (mini-game #22)',()=>{ G.menu=null; G.startInterceptor(); }],['theatrical cinema screening room (12 movies)',()=>{ G.menu=null; G.openCinemaHub(); }],['cyber-pong vs 03ng0cn1 (mini-game #21)',()=>{ G.menu=null; G.startCyberPong(); }],['3d material & surface shader studio',()=>{ G.menu=null; G.openTextureStudio(); }],['sovereign master control center (95 tools)',()=>{ G.menu=null; G.openMasterHub(); }],['16-hour marathon credits monument',()=>{ G.menu=null; G.openCredits(); }],['watch movie commercials (12 episodes)',()=>{ G.menu=null; G.openCommercial(0); }],[`game speed multiplier ([V] key): ${(G.gameSpeed||1).toFixed(1)}x`,()=>G.cycleSpeed&&G.cycleSpeed()],['pantheon union skills & 22-crew resonance',()=>{ G.menu=null; G.openUnionSkills(); }],['morse, binary & hex cipher translator',()=>{ G.menu=null; G.openTranslator(); }],['sovereign operator id card & png badge',()=>{ G.menu=null; G.openIDCard(); }],['breakout: firewall brick breaker (mini #19)',()=>{ G.menu=null; G.startBreakout(); }],['complete item & relic compendium (itemdex)',()=>{ G.menu=null; G.openItemDex(); }],['snake: fiber worm protocol (mini #20)',()=>{ G.menu=null; G.startWormGame(); }],['asteroids: 360° debris field (mini #18)',()=>{ G.menu=null; G.startAsteroids(); }],['custom dialogue & story scene creator',()=>{ G.menu=null; G.openSceneMaker(); }],['sovereign command wheel (12-node radial)',()=>{ G.menu=null; G.openQuickWheel(); }],['sovereign relic capsule machine (100% free)',()=>{ G.menu=null; G.openRelicCapsules(); }],['19-district world tour autopilot',()=>{ G.menu=null; G.openWorldTour(); }],['packet alchemy / 2048 bit merger (mini #17)',()=>{ G.menu=null; G.startBitMerge(); }],['tactical combat log & damage analyzer',()=>{ G.menu=null; G.openCombatLog(); }],['zgl 3d world & prop blueprint studio',()=>{ G.menu=null; G.openBlueprintStudio(); }],['endless boss survival gauntlet (wave ∞)',()=>{ G.menu=null; G.openEndlessBoss(); }],['vector tank cyber-arena (mini-game #16)',()=>{ G.menu=null; G.startVectorTank(); }],['companion training regimen & stat gym',()=>{ G.menu=null; G.openGym(); }],['lattice news wire & underground bbs (18)',()=>{ G.menu=null; G.openBBS(); }],['engine & webgl telemetry profiler',()=>{ G.menu=null; G.openProfiler(); }],['interactive quest flowchart & graph',()=>{ G.menu=null; G.openQuestGraph(); }],['signal tower rhythm sync (4-track)',()=>{ G.menu=null; G.startRhythm(); }],['zk hexadecimal vault cracker (8 vaults)',()=>{ G.menu=null; G.openVaultCracker(); }],['ai vs ai battle spectator & wager arena',()=>{ G.menu=null; G.openSpectator(); }],['relic custom naming & engraving anvil',()=>{ G.menu=null; G.openEngrave(); }],['rgb phosphor palette & theme forger',()=>{ G.menu=null; G.openThemeForger(); }],['m100: sovereign 3d hall of fame',()=>{ G.menu=null; G.openHallOfFame(); }],['pantheon 32-card foil binder',()=>{ G.menu=null; G.openCardBinder(); }],['pantheon triad 3x3 card battler',()=>{ G.menu=null; G.startTriad(); }],['operator combat medal & ribbon rack (16)',()=>{ G.menu=null; G.openMedals(); }],['06:13 companion epilogue chronicles (22)',()=>{ G.menu=null; G.openEpilogues(); }],['procedural dungeon seed lab',()=>{ G.menu=null; G.openSeedLab(); }],['sovereign pirate radio tuner (6 fm)',()=>{ G.menu=null; G.openRadio(); }],['battle mutators & challenge skulls (6)',()=>{ G.menu=null; G.openSkulls(); }],['world npc directory & 1-click warp (21)',()=>{ G.menu=null; G.openDirectory(); }],['cybernetic kernel implant lab (9)',()=>{ G.menu=null; G.openImplants(); }],['sub-lattice sonar mine sweeper (6x6)',()=>{ G.menu=null; G.startSonarSweep(); }],['sprite & animation frame studio (22)',()=>{ G.menu=null; G.openSpriteStudio(); }],['achievement trophy case & stipends',()=>{ G.menu=null; G.openTrophyCase(); }],['lattice stock & bit staking exchange',()=>{ G.menu=null; G.openExchange(); }],['chrono-orrery planetary puzzle (5 rings)',()=>{ G.menu=null; G.startOrrery(); }],['sovereign cutscene & dialogue theater',()=>{ G.menu=null; G.openTheater(); }],['cyber-familiar pet companions (6)',()=>{ G.menu=null; G.openPets(); }],['custom battle arena & encounter builder',()=>{ G.menu=null; G.openEncounterBuilder(); }],['tactical contract board v2 (streaks)',()=>{ G.menu=null; G.openContracts(); }],['safehouse 11-cabinet arcade hub',()=>{ G.menu=null; G.openArcade(); }],['hostile ai behavior & intent movedex',()=>{ G.menu=null; G.openMoveDex(); }],['squad gear loadouts & auto-optimizer',()=>{ G.menu=null; G.openLoadouts(); }],['fiber-optic laser mirror router (6x6)',()=>{ G.menu=null; G.startLasers(); }],['protocol resonance matrix (5x5 chords)',()=>{ G.menu=null; G.openResonance(); }],['operator call-sign & hud banner studio',()=>{ G.menu=null; G.openBannerStudio(); }],['quantum wave-collapse 5x5 puzzle',()=>{ G.menu=null; G.startCollapse(); }],['06:12 incident forensic timeline (10 epochs)',()=>{ G.menu=null; G.openTimeline(); }],['pantheon 3-wave survival raids (4)',()=>{ G.menu=null; G.openRaid(); }],['east gate firewall defender (arcade)',()=>{ G.menu=null; G.startDefender(); }],['sovereign soundboard & voice studio',()=>{ G.menu=null; G.openSoundboard(); }],['protocol skill mastery bench (+1 to +3)',()=>{ G.menu=null; G.openSkillMastery(); }],['blender 3d wireframe mesh inspector (17)',()=>{ G.menu=null; G.openMeshViewer(); }],['memory trench core-dump defragmenter',()=>{ G.menu=null; G.startDefrag(); }],['save slot manager & base64 backup',()=>{ G.menu=null; G.openSaveManager(); }],['06:12 daily seeded challenge run',()=>{ G.menu=null; G.openDailyChallenge(); }],[`06:12 nightmare mode (1.5x foes · 2x loot): ${G.settings.nightmare?'ON':'OFF'}`,()=>{ G.settings.nightmare=!G.settings.nightmare; G.toast('06:12 Nightmare Mode: '+(G.settings.nightmare?'ON (1.5x Foes, 2x Loot)':'OFF'),G.settings.nightmare?P.RED:P.GD); }],['operator career telemetry ledger',()=>{ G.menu=null; G.openLedger(); }],['companion combo & overdrive codex',()=>{ G.menu=null; G.openCombos(); }],['physarum slime mould router',()=>{ G.menu=null; G.startRouter(); }],['neko underground black market',()=>{ G.menu=null; G.openBlackMarket(); }],['apex boss practice laboratory',()=>{ G.menu=null; G.openBossLab(); }],['crt shader & scanline studio',()=>{ G.menu=null; G.openShaderStudio(); }],['8-bit chiptune loop composer',()=>{ G.menu=null; G.openComposer(); }],['boss trophy & lore museum',()=>{ G.menu=null; G.openMuseum(); }],['lattice weather radar & storm buffs',()=>{ G.menu=null; G.openWeather(); }],['tactical squad formation & stances',()=>{ G.menu=null; G.openFormation(); }],['signal frequency & morse decoder',()=>{ G.menu=null; G.startDecoder(); }],['22-agent sovereign dossier cards',()=>{ G.menu=null; G.openDossiers(); }],['speedrun split tracker (acts i-vi)',()=>{ G.menu=null; G.openSplits(); }],['hilbert packet runner (3d mini-game)',()=>{ G.menu=null; G.startRunner(); }],['zero-knowledge 4x4 cipher grid',()=>{ G.menu=null; G.startCipher(); }],['safehouse jukebox & waveform visualizer',()=>{ G.menu=null; G.openJukebox(); }],['custom keybind & controller remapper',()=>{ G.menu=null; G.openKeybinds(); }],['combat dojo & dps sandbox',()=>{ G.menu=null; G.openDojo(); }],['zero-knowledge relic synthesizer',()=>{ G.menu=null; G.openSynth(); }],['hermetic datacube archive (15 logs)',()=>{ G.menu=null; G.openDatacubes(); }],['companion affinity & bond matrix',()=>{ G.menu=null; G.openBonds(); }],['operator title badges & showcase',()=>{ G.menu=null; G.openTitles(); }],[`ai battle tactics: ${['manual','companion: breach','companion: support','full squad: auto'][G.aiTactic||0]}`,()=>{ G.aiTactic=((G.aiTactic||0)+1)%4; G.toast('AI Battle Tactics: '+['MANUAL','COMPANION: BREACH','COMPANION: SUPPORT','FULL SQUAD: AUTO'][G.aiTactic],P.GD); }],[`3d mission guide trail: ${G.trailOn!==false?'on':'off'}`,()=>{ G.trailOn=G.trailOn===false; G.toast('mission guide trail: '+(G.trailOn?'on':'off'),P.GD); }],['3d photo mode & postcard studio',()=>{ G.menu=null; G.openPhotoMode(); }],[`hud crt phosphor: ${G.themeName?G.themeName():'gold 1nc0gn30'}`,()=>G.cycleTheme&&G.cycleTheme()],[`speedrun & telemetry hud: ${G.settings.telemetry?'on':'off'}`,()=>{ G.settings.telemetry=!G.settings.telemetry; }],['district elite bounties (10)',()=>{ G.menu=null; G.openBounties(); }],['the infinite stack (rogue-lite)',()=>{ G.menu=null; G.startStack(); }],['pantheon boss rush trial',()=>{ G.menu=null; G.openBossRush(); }],['gear overclocking bench (+1 to +5)',()=>{ G.menu=null; G.openReforge(); }],['hostile bestiary & protocols',()=>{ G.menu=null; G.openBestiary(); }],['crew campfire banter (synergy)',()=>{ G.menu=null; G.openBanter(); }],['new game+ (cycle 06:13 / 06:14 singularity)',()=>{ G.menu=null; G.openSingularity(); }],['story codex (5 acts)',()=>{ G.menu.tab=4; G.menu.sel=0; }],['ai forge (optional, your key)',()=>{ G.menu=null; G.openForge(); }],['replay intro',()=>{ G.menu=null; G.mode='explore'; G.playCine('intro'); }],...(G.isFlag('fasttravel')?[['fast travel (mercury)',()=>{ G.menu=null; G.mode='explore'; talkTo({id:'mercury'}); }]]:[])
+]; }
 function itemList(){ return Object.entries(G.inv).filter(([k,n])=>n>0); }
 function questList(){ return Object.keys(G.quests).sort((a,b)=>(G.quests[a].done-G.quests[b].done)||((QUESTS[a].side?1:0)-(QUESTS[b].side?1:0))); }
-function updateMenu(){ const M=G.menu; if(took('pause')||took('back')){ G.menu=null; G.mode='explore'; sfx('cancel'); return; }
+function updateMenu(){ const M=G.menu;
+  if(IN.clicks.length){ const c=IN.clicks[0]; if(c.x<96||c.x>864||c.y<54||c.y>498){ IN.clicks.length=0; G.menu=null; G.mode='explore'; sfx('cancel'); resetInputLocks(); return; } }
+  if(took('pause')||took('back')){ G.menu=null; G.mode='explore'; sfx('cancel'); resetInputLocks(); return; }
   const NT=TABS.length; if(took('left')){ M.tab=(M.tab+NT-1)%NT; M.sel=0; sfx('move'); } if(took('right')){ M.tab=(M.tab+1)%NT; M.sel=0; sfx('move'); }
   const n=M.tab===1?G.roster.length:M.tab===2?itemList().length:M.tab===3?MODK.length:M.tab===4?CODEX.length:M.tab===5?Object.keys(ACH).length:M.tab===6?sysOpts().length:questList().length;
-  if(n){ if(took('up')){ M.sel=(M.sel+n-1)%n; sfx('move'); } if(took('down')){ M.sel=(M.sel+1)%n; sfx('move'); } }
+  if(n){
+    if(took('up')||IN.wheel<0){ M.sel=(M.sel+n-1)%n; sfx('move'); }
+    if(took('down')||IN.wheel>0){ M.sel=(M.sel+1)%n; sfx('move'); }
+  }
   if(took('confirm')) menuAct(M.tab,M.sel); }
 const MODK=Object.keys(MODULES);
 function menuAct(tab,i){ if(tab===0){ const ks=questList(), k=ks[i]; if(!k||G.quests[k].done) return; G.pinnedQuest=k; G.trailOn=true; G.scanT=3; sfx('confirm'); G.toast('> 3d trail locked: '+QUESTS[k].title,P.GD); }
@@ -338,8 +372,8 @@ function menuAct(tab,i){ if(tab===0){ const ks=questList(), k=ks[i]; if(!k||G.qu
   if(tab===3){ const k=MODK[i], m=MODULES[k]; if(!m||G.mods[k]) return; if(m.req&&!G.mods[m.req]){ G.toast('needs '+MODULES[m.req].name,P.DG); sfx('cancel'); return; } if(G.modPoints()<=0){ G.toast('no module points (one every 4 levels)',P.DG); sfx('cancel'); return; } G.mods[k]=1; G.toast('module loaded: '+m.name,P.GD); sfx('level'); }
   if(tab===1){ const id=G.roster[i]; if(id==='me') return; if(G.activeL.includes(id)) G.activeL=G.activeL.filter(x=>x!==id); else if(G.activeL.length<3) G.activeL.push(id); else { G.toast('party is full (3)'); return; } sfx('confirm'); G.rebuildNPCs(); }
   if(tab===2){ const [k]=itemList()[i]||[]; const it=ITEMS[k]; if(it&&it.slot){ G.equipNext(k); return; } if(!it||!it.use) return; const ids=G.active(); const tg=ids.map(id=>[id,G.party[id],G.stats(id)]).sort((a,b)=>a[1].hp/a[2].mhp-b[1].hp/b[2].mhp)[0];
-    if(it.use==='heal'){ tg[1].hp=Math.min(tg[2].mhp,tg[1].hp+it.v); } else if(it.use==='en'){ tg[1].en=Math.min(tg[2].men,tg[1].en+it.v); } else return; G.take(k); sfx('heal'); G.toast(`${it.name} > ${PARTY_BASE[tg[0]].name}`,P.GD); } }
-function drawMenu(t){ const M=G.menu, X=UI.ctx; X.fillStyle='rgba(6,5,4,.78)'; X.fillRect(0,0,960,540); UI.box(96,46,768,448);
+    if(it.use==='heal'){ const before=tg[1].hp; tg[1].hp=Math.min(tg[2].mhp,tg[1].hp+it.v); pushFeedbackChip(`+${Math.max(0,tg[1].hp-before)} HP · ${it.name}`,'heal'); } else if(it.use==='en'){ tg[1].en=Math.min(tg[2].men,tg[1].en+it.v); pushFeedbackChip(`+${it.v} EN · ${it.name}`,'pickup'); } else return; G.take(k); sfx('heal'); G.toast(`${it.name} > ${PARTY_BASE[tg[0]].name}`,P.GD); } }
+function drawMenu(t){ const M=G.menu, X=UI.ctx; X.fillStyle='rgba(6,5,4,.78)'; X.fillRect(0,0,960,540); UI.box(96,54,768,444);
   TABS.forEach((tb,i)=>{ const x=116+i*104; UI.text((i===M.tab?'> ':'  ')+tb,x,62,i===M.tab?P.GD:P.DG,1); UI.hit(x,56,98,22,()=>{ M.tab=i; M.sel=0; }); });
   X.fillStyle=P.DDG; X.fillRect(110,84,740,2); const x=122; let y=98;
   if(M.tab===0){ const ks=questList(), trk=trackQuest(); if(!ks.length) UI.text('no quests yet.',x,y,P.DG);
@@ -384,10 +418,13 @@ function drawMenu(t){ const M=G.menu, X=UI.ctx; X.fillStyle='rgba(6,5,4,.78)'; X
   if(M.tab===5){ const ks=Object.keys(ACH); const n=ks.filter(k=>G.achGot[k]).length; UI.text(`achievements ${n}/${ks.length}  (up/down scroll)`,x,y,P.GD); y+=22;
     const firstRow=Math.max(0,Math.min(Math.floor(M.sel/2)-6,Math.ceil(ks.length/2)-16));
     ks.forEach((k,i)=>{ const row=Math.floor(i/2)-firstRow; if(row<0||row>=16) return; const got=G.achGot[k], cx=x+(i%2)*360, cy=y+row*21; UI.text((got?'[x] ':'[ ] ')+ACH[k][0],cx,cy,got?P.GD:P.DG); UI.text(got?ACH[k][1]:'???',cx+164,cy,P.DG); }); }
-  if(M.tab===6){ const S=sysOpts(), first=Math.max(0,Math.min(M.sel-6,S.length-12));
-    S.slice(first,first+12).forEach((o,idx)=>{ const i=first+idx, sel=i===M.sel; UI.text((sel?'> ':'  ')+o[0],x,y,sel?P.GD:P.BONE); UI.hit(x-6,y-3,360,18,()=>{ M.sel=i; menuAct(6,i); }); y+=20; });
-    y=346; ['controls','move: WASD / arrows (shift: run)   camera: drag mouse, Q/R, wheel','talk / confirm / sonar: E, space, enter    back: X, backspace','menu: esc / tab   quests: J   items: I   party: P   map: M','battle: space in the gold = crit (+sync chain); [P] = AI tactics','touch: left stick, A = confirm, B = back, = menu'].forEach((l,i)=>{ UI.text(l,x,y,i?P.DG:P.GD); y+=16; }); }
-  UI.text('[<- ->] tabs   [esc] close',848,474,P.DG,1,'right'); UI.text('<',106,470,P.GD,2); UI.hit(98,460,30,30,()=>press('left')); UI.text('>',840,62,P.GD,1); UI.hit(814,52,50,30,()=>press('right')); }
+  if(M.tab===6){ const S=sysOpts(), first=Math.max(0,Math.min(M.sel-5,Math.max(0,S.length-11)));
+    S.slice(first,first+11).forEach((o,idx)=>{ const i=first+idx, sel=i===M.sel, topCore=i<6; if(sel){ X.fillStyle='rgba(245,184,46,.16)'; X.fillRect(x-6,y-3,674,21); } else if(topCore){ X.fillStyle='rgba(245,184,46,.04)'; X.fillRect(x-6,y-3,674,21); } UI.text((sel?'> ':'  ')+o[0],x,y,sel?P.GD:(topCore?P.BONE:P.DG)); UI.hit(x-6,y-3,674,21,()=>{ M.sel=i; menuAct(6,i); }); y+=22; });
+    UI.box(804,96,44,44,P.DG,'rgba(12,10,7,.92)'); UI.text('^',826,110,P.GD,2,'center'); UI.hit(804,96,44,44,()=>{ M.sel=Math.max(0,M.sel-6); sfx('move'); });
+    UI.box(804,284,44,44,P.DG,'rgba(12,10,7,.92)'); UI.text('v',826,298,P.GD,2,'center'); UI.hit(804,284,44,44,()=>{ M.sel=Math.min(S.length-1,M.sel+6); sfx('move'); });
+    UI.text(`${M.sel+1}/${S.length}`,826,204,P.DG,1,'center');
+    y=356; ['controls & mood','move: WASD/arrows (shift run) · camera: drag, Q/R, wheel · [H] mood filter','talk/confirm: E, space, enter · back/close: Esc, tap outside, or × Close','menu: Esc/Tab · quests: J · items: I · party: P · map: M','touch: left MOVE stick, right CAM stick (2x tap centers), smart ACT, Back closes'].forEach((l,i)=>{ UI.text(l,x,y,i?P.DG:P.GD); y+=16; }); }
+  UI.text('[<- ->] tabs  ·  tap outside or [esc] to close',848,474,P.DG,1,'right'); UI.text('<',106,470,P.GD,2); UI.hit(98,460,36,30,()=>press('left')); UI.text('>',840,62,P.GD,1); UI.hit(814,52,50,30,()=>press('right')); }
 // ---------------- explore ----------------
 const tmp=V(0,0,0);
 function updateExplore(dt){
@@ -398,10 +435,28 @@ function updateExplore(dt){
   if(took('gfx')){ G.cycleGfxMode(); }
   if(took('camview')){ G.cycleCamView(); }
   if(took('voice')){ G.toggleVoice(); }
-  if(took('map')){ G.hud3.open(); return; } if(took('pause')){ openMenu(0); return; } if(took('quests')){ openMenu(0); return; } if(took('items')){ openMenu(2); return; } if(took('party')){ openMenu(1); return; }
-  // camera control
+  if(took('map')){ G.hud3.open(); return; } if(took('pause')){ openMenu(6); return; } if(took('quests')){ openMenu(0); return; } if(took('items')){ openMenu(2); return; } if(took('party')){ openMenu(1); return; }
+  // camera control (mouse/touch drag + right-side virtual camera-pan joystick + Q/R + smooth double-tap recenter)
+  const ca=camAxis();
+  const manualCam=!!(IN.drag.dx||IN.drag.dy||ca.x||ca.y||IN.held.has('rotl')||IN.held.has('rotr'));
+  if(manualCam) c.recenter=null;
   if(IN.drag.dx||IN.drag.dy){ c.yaw-=IN.drag.dx*.009; c.pitch=Math.max(.08,Math.min(1.1,c.pitch+IN.drag.dy*.006)); c.lastDrag=G.t; }
+  if(ca.x||ca.y){ c.yaw-=ca.x*dt*2.6; c.pitch=Math.max(.08,Math.min(1.1,c.pitch+ca.y*dt*1.45)); c.lastDrag=G.t; }
   if(IN.held.has('rotl')){ c.yaw+=dt*2; c.lastDrag=G.t; } if(IN.held.has('rotr')){ c.yaw-=dt*2; c.lastDrag=G.t; }
+  if(c.recenter){
+    const targetYaw=player.facing+Math.PI;
+    const dYaw=Math.atan2(Math.sin(targetYaw-c.yaw),Math.cos(targetYaw-c.yaw));
+    const dPitch=c.recenter.pitch-c.pitch;
+    const k=1-Math.exp(-16*dt);
+    c.yaw+=dYaw*k;
+    c.pitch+=dPitch*k;
+    c.recenter.t-=dt;
+    if(c.recenter.t<=0||(Math.abs(dYaw)<.008&&Math.abs(dPitch)<.005)){
+      c.yaw=targetYaw;
+      c.pitch=c.recenter.pitch;
+      c.recenter=null;
+    }
+  }
   c.dist=Math.max(4.5,Math.min(13,c.dist+IN.wheel*.6));
   const a=axis(); const F=V(-Math.sin(c.yaw),0,-Math.cos(c.yaw)), R=V(Math.cos(c.yaw),0,-Math.sin(c.yaw)); const mv=F.multiplyScalar(a.y).add(R.multiplyScalar(a.x));
   const p=player.group.position; const run=IN.held.has('run'); const sp=WOZ.manual?(run?8:5):(run?11.5:6.8);
@@ -445,6 +500,31 @@ function updateExplore(dt){
   }
   if(G.pendingCine&&!G.D&&!G.pendingBattle&&!G.pendingTravel){ const n=G.pendingCine; G.pendingCine=null; G.playCine(n); return; }
   interact=null; let best=1e9; for(const it of interactables()){ const d=Math.hypot(p.x-it.x,p.z-it.z); if(d<it.r&&d<best){ best=d; interact=it; } }
+  if(!interact&&G.zone&&G.zone.portals){
+    let bestPo=null, bestPoD=1e9;
+    for(const po of G.zone.portals){
+      const d=Math.hypot(p.x-po.x,p.z-po.z);
+      if(d<po.r+3.2&&d<bestPoD){ bestPoD=d; bestPo=po; }
+    }
+    if(bestPo){
+      const locked=!!(bestPo.lock&&!G.flags[bestPo.lock]);
+      const pName=bestPo.label||(G.Z[bestPo.to]&&G.Z[bestPo.to].name)||bestPo.to;
+      interact={
+        x:bestPo.x, z:bestPo.z, r:bestPo.r+3.2, kind:'portal',
+        label:(locked?'gate (locked): ':'enter  ')+pName,
+        col:locked?P.RED:P.GD,
+        act:()=>{
+          if(locked){
+            G.toast(bestPo.lock==='gate_open'?(G.qhas('q3')?'sealed. the red copy stands in the way.':'the east gate is sealed.'):'> '+pName+': locked',P.RED);
+            sfx('cancel');
+          } else {
+            transition(()=>enterZone(bestPo.to,false,bestPo.sx,bestPo.sz,bestPo.syaw));
+          }
+        }
+      };
+    }
+  }
+  G.interact=interact;
   if(took('confirm')){ if(interact){ sfx('confirm'); interact.act(); return; } else { U.pulse.value.set(p.x,0,p.z,U.time.value); sfx('zap'); G.scanT=3; } }
   // portals
   for(const po of G.zone.portals){ if(Math.hypot(p.x-po.x,p.z-po.z)<po.r){ if(po.lock&&!G.flags[po.lock]){ if(Math.abs(po.x)>Math.abs(po.z)) p.x-=Math.sign(po.x)*1.5; else p.z-=Math.sign(po.z)*1.5; if(!G.lockT||G.t-G.lockT>2){ G.lockT=G.t; G.toast(po.lock==='gate_open'?(G.qhas('q3')?'sealed. the red copy stands in the way.':'the east gate is sealed.'):'> '+po.label+': locked',P.RED); sfx('cancel'); } } else { transition(()=>enterZone(po.to,false,po.sx,po.sz,po.syaw)); return; } } }
@@ -473,28 +553,32 @@ function curActLabel(){ if(G.isFlag('final_done')) return 'ACT VI · DAWN'; if(G
 function curClockLabel(){ if(G.isFlag('final_done')) return 'SUNRISE'; if(G.isFlag('clock_run')) return '06:13'; return '06:12'; }
 function drawHUD(t){ const X=UI.ctx;
   const actN=G.active().length;
-  G.active().forEach((id,i)=>{ const m=G.party[id], s=G.stats(id), x=12, y=12+i*34, col=id==='me'?(PARTY_BASE.me.col||P.GD):AG[id].color; UI.box(x,y,204,30,P.DDG,'rgba(6,5,4,.78)');
-    X.fillStyle=col; X.fillRect(x+2,y+2,3,26);
-    UI.text(PARTY_BASE[id].name,x+10,y+5,col); UI.text('lv'+m.lvl,x+196,y+5,P.DG,1,'right'); UI.bar(x+10,y+19,120,4,m.hp/s.mhp,m.hp/s.mhp<.3?P.RED:P.GD); UI.bar(x+136,y+19,58,4,m.en/s.men,P.DG,P.DDG); });
+  // Positioned cleanly below the Top-Left Safe-Area Objective Pill so nothing overlaps on 915x412 or desktop
+  const topY=78;
+  G.active().forEach((id,i)=>{ const m=G.party[id], s=G.stats(id), x=12, y=topY+i*32, col=id==='me'?(PARTY_BASE.me.col||P.GD):AG[id].color; UI.box(x,y,204,28,P.DDG,'rgba(6,5,4,.78)');
+    X.fillStyle=col; X.fillRect(x+2,y+2,3,24);
+    UI.text(PARTY_BASE[id].name,x+10,y+4,col); UI.text('lv'+m.lvl,x+196,y+4,P.DG,1,'right'); UI.bar(x+10,y+18,120,4,m.hp/s.mhp,m.hp/s.mhp<.3?P.RED:P.GD); UI.bar(x+136,y+18,58,4,m.en/s.men,P.DG,P.DDG); });
   // tactical telemetry bar under party cards
-  const ty=12+actN*34; UI.box(12,ty,204,22,P.DDG,'rgba(6,5,4,.75)');
-  UI.text(`${curActLabel()} · ${curClockLabel()} · ${G.crewCount?G.crewCount():G.roster.length}/22`,20,ty+5,P.GD,1);
+  const ty=topY+actN*32+2; UI.box(12,ty,204,20,P.DDG,'rgba(6,5,4,.75)');
+  UI.text(`${curActLabel()} · ${curClockLabel()} · ${G.crewCount?G.crewCount():G.roster.length}/22`,20,ty+4,P.GD,1);
+  let leftEndY=ty+24;
   if(G.settings.telemetry||G.flags.ng_plus||G.flags.stack_floor){
     const mm=String(Math.floor(G.t/60)).padStart(2,'0'), ss=String(Math.floor(G.t%60)).padStart(2,'0'), ms=String(Math.floor((G.t%1)*100)).padStart(2,'0');
-    UI.box(12,ty+24,204,20,P.DDG,'rgba(6,5,4,.78)');
-    UI.text(`RUN ${mm}:${ss}.${ms} · NG+${G.flags.ng_plus||0} · FL${G.flags.stack_floor||0}`,20,ty+28,'#22d3ee',1);
+    UI.box(12,leftEndY,204,19,P.DDG,'rgba(6,5,4,.78)');
+    UI.text(`RUN ${mm}:${ss}.${ms} · NG+${G.flags.ng_plus||0} · FL${G.flags.stack_floor||0}`,20,leftEndY+3,'#22d3ee',1);
+    leftEndY+=22;
   }
-  if(G.scanT>0){ const sy=ty+(G.settings.telemetry||G.flags.ng_plus||G.flags.stack_floor?46:25); UI.box(12,sy,204,20,P.GD,'rgba(6,5,4,.82)'); UI.text('> sonar pulse: scanning lattice',20,sy+4,P.GD,1); }
-  // objective
+  if(G.scanT>0){ UI.box(12,leftEndY,204,19,P.GD,'rgba(6,5,4,.82)'); UI.text('> sonar pulse: scanning lattice',20,leftEndY+3,P.GD,1); leftEndY+=22; }
+  G.hudLeftBottomY=leftEndY+4;
+  // Active quest & waypoint distance are shown cleanly in the collapsible Top-Left DOM Objective Tracker (#woz-objective-tracker)
   const q=trackQuest(), nt=navTarget();
-  if(q){ const pend=q==='__pending'&&G.Q.pending(); const qid=pend?pend.k:q; const s='> '+(pend?pend.text:G.stepText(q)); const actTag=QUESTS[qid]&&QUESTS[qid].act?`act ${['','I','II','III','IV','V','VI'][QUESTS[qid].act]} · `:''; const distStr=nt?`  ·  [trail: ${Math.round(Math.hypot(nt.x-player.group.position.x,nt.z-player.group.position.z))}m]`:''; const title=actTag+(QUESTS[qid]?QUESTS[qid].title:q)+distStr; const m=markFor(q); let extra=''; if(m&&m[0]!==G.zoneId) extra='  (follow trail to '+G.Z[m[0]].name+' portal)'; const k=LARGE()?2:1;
-    if(k===2){ const ls=UI.wrap(s+extra,880,2).slice(0,2); const h=24+ls.length*24, bw=Math.min(936,Math.max(UI.textW(title,1),...ls.map(l=>UI.textW(l,2)))+24); UI.box(12,528-h,bw,h,P.DDG,'rgba(6,5,4,.8)'); UI.text(title,24,528-h+6,P.GD); ls.forEach((l,i)=>UI.text(l,24,528-h+20+i*24,P.BONE,2)); UI.hit(12,528-h,bw,h,()=>{ G.trailOn=true; G.scanT=3; sfx('zap'); }); }
-    else { const bw=Math.min(760,Math.max(UI.textW(title),UI.textW(s+extra))+28); UI.box(12,486,bw,40,P.DDG,'rgba(6,5,4,.8)'); UI.text(title,24,492,P.GD); UI.text(s+extra,24,507,P.BONE); UI.hit(12,486,bw,40,()=>{ G.trailOn=true; G.scanT=3; sfx('zap'); }); } }
-  UI.text(`bits ${G.bits}`,948,150,P.GD,1,'right');
-  if(G.currentTitle) UI.text(G.currentTitle(),948,166,'#22d3ee',1,'right');
+  UI.text(`bits ${G.bits}`,948,186,P.GD,1,'right');
+  if(G.currentTitle) UI.text(G.currentTitle(),948,200,'#22d3ee',1,'right');
   G.drawTut();
-  // radar
-  const rx=880, ry=74, rr=60; X.fillStyle='rgba(6,5,4,.75)'; X.beginPath(); X.arc(rx,ry,rr,0,7); X.fill(); X.strokeStyle=P.DDG; X.lineWidth=2; X.stroke();
+  // radar (positioned cleanly below the safe-area top-right HUD pills — tap to open World Map!)
+  const rx=888, ry=118, rr=50;
+  const ptrOverRadar = IN.pointer && Math.hypot(IN.pointer.x-rx, IN.pointer.y-ry) <= rr + 6;
+  X.fillStyle='rgba(6,5,4,.78)'; X.beginPath(); X.arc(rx,ry,rr,0,7); X.fill(); X.strokeStyle=ptrOverRadar?P.GD:P.DDG; X.lineWidth=2; X.stroke();
   for(let i=1;i<3;i++){ X.strokeStyle='rgba(60,44,10,.9)'; X.beginPath(); X.arc(rx,ry,rr*i/3,0,7); X.stroke(); }
   const sw=(t*1.4)%(Math.PI*2); X.strokeStyle='rgba(245,184,46,.35)'; X.beginPath(); X.moveTo(rx,ry); X.lineTo(rx+Math.cos(sw)*rr,ry+Math.sin(sw)*rr); X.stroke();
   const p=player.group.position, yaw=G.cam.yaw, scale=rr/(G.flags.radar?45:30);
@@ -508,26 +592,29 @@ function drawHUD(t){ const X=UI.ctx;
   G.zone.portals.forEach(po=>dot(po.x,po.z,P.DG,5)); npcs.forEach(n=>{ if(!n.refl) dot(n.sp.group.position.x,n.sp.group.position.z,n.red?P.RED:AG[n.id].color,4); });
   foes.forEach(f=>{ const d=f.obj.group.position.distanceTo(p); if(G.flags.radar||d<22||G.scanT>0) dot(f.obj.group.position.x,f.obj.group.position.z,P.RED,4); });
   const m=q&&markFor(q); if(m){ if(m[0]===G.zoneId) dot(m[1],m[2],P.GD,6,true); else { const po=portalToward(m[0]); if(po) dot(po.x,po.z,P.GD,6,true); } }
-  X.fillStyle=P.BONE; X.beginPath(); X.moveTo(rx,ry-5); X.lineTo(rx-4,ry+4); X.lineTo(rx+4,ry+4); X.fill(); UI.text(G.zone.name,rx,ry+rr+6,P.DG,1,'center'); G.hud3.compass(t);
+  X.fillStyle=P.BONE; X.beginPath(); X.moveTo(rx,ry-5); X.lineTo(rx-4,ry+4); X.lineTo(rx+4,ry+4); X.fill();
+  UI.text(G.zone.name,rx,ry+rr+6,ptrOverRadar?P.GD:P.DG,1,'center');
+  UI.hit(rx-rr-6,ry-rr-6,(rr+6)*2,(rr+6)*2+18,()=>{ if(G.hud3){ G.hud3.open(); syncUxShell(G); } },'radar_minimap');
+  G.hud3.compass(t);
   // 3D floating HUD objective diamond reticle & off-screen directional indicator
   if(G.trailOn!==false&&nt){ const dist=Math.round(Math.hypot(nt.x-p.x,nt.z-p.z));
     if(dist>2){ const tv=V(nt.x,G.zone.h(nt.x,nt.z)+2.35,nt.z).project(camera);
       let sx=(tv.x+1)/2*960, sy=(1-tv.y)/2*540, off=tv.z>1||sx<64||sx>896||sy<58||sy>460;
       if(tv.z>1){ sx=960-sx; sy=420; }
       let cx=Math.max(84,Math.min(860,sx)), cy=Math.max(64,Math.min(448,sy));
-      if(cx>740&&cy<176) cy=176;
+      if(cx>740&&cy<214) cy=214;
       const pulse=5+Math.sin(t*6)*1.5; X.fillStyle=P.GD; X.beginPath(); X.moveTo(cx,cy-pulse); X.lineTo(cx+pulse,cy); X.lineTo(cx,cy+pulse); X.lineTo(cx-pulse,cy); X.fill();
       const lbl=(off?(cx<480?'<< ':'')+`${dist}m · ${nt.label}`+(cx>=480?' >>':''):`${dist}m · ${nt.label}`);
       const lw=UI.textW(lbl,1)+14; UI.box(cx-lw/2,cy+8,lw,18,P.GD,'rgba(6,5,4,.85)'); UI.text(lbl,cx,cy+11,P.GD,1,'center'); } }
   // npc labels
   npcs.forEach(n=>{ if(n.refl||n.prop) return; const d=n.sp.group.position.distanceTo(p); if(d>11) return; const v=n.sp.group.position.clone().add(V(0,2.25,0)).project(camera); if(v.z>1) return; UI.text(n.red?'03ng0cn1':AG[n.id].name,(v.x+1)/2*960,(1-v.y)/2*540-6,n.red?P.RED:AG[n.id].color,LARGE()&&d<6?2:1,'center'); });
-  if(interact){ const k=LARGE()?2:1; const s=(IN.touch?'[A] ':'[E] ')+interact.label; const w=UI.textW(s,k)+30; const hh=k===2?40:28, yy=k===2?400:440; UI.box(480-w/2,yy,w,hh,interact.col===P.RED?P.RED2:P.DDG); UI.text(s,480,yy+(k===2?8:8),interact.col,k,'center'); UI.hit(480-w/2,yy,w,hh,()=>interact&&interact.act()); }
+  if(interact){ const k=LARGE()?2:1; const actInfo=classifyInteract(interact); const tag=isTouchActive()?`[${actInfo.label}] `:'[E] '; const rawLbl=String(interact.label||'').replace(/\s+/g,' ').trim(); const cleanLbl=isTouchActive()?rawLbl.replace(new RegExp('^'+actInfo.label+'\\s+','i'),''):rawLbl; const s=tag+cleanLbl; const w=UI.textW(s,k)+30; const hh=k===2?40:28, yy=k===2?382:436; UI.box(480-w/2,yy,w,hh,interact.col===P.RED?P.RED2:P.GD,'rgba(6,5,4,.9)'); UI.text(s,480,yy+8,interact.col,k,'center'); UI.hit(480-w/2,yy,w,hh,()=>interact&&interact.act()); }
   // clickable tactical quick-bar on bottom-right (desktop)
-  if(!IN.touch){ const qbs=[['[G] ghostbyte',()=>G.openGhostByte()],['[O] ops',()=>G.openOpsHub()],['[B] music',()=>G.cycleMusic()],['[H] gfx',()=>G.cycleGfxMode()],['[T] cam',()=>G.cycleCamView()],['[M] map',()=>G.hud3.open()],['[C] dash',()=>press('dash')]];
-    let qx=948; for(let i=qbs.length-1;i>=0;i--){ const [lbl,fn]=qbs[i], bw=UI.textW(lbl,1)+14; qx-=bw; UI.box(qx,504,bw,22,i===0?'#00d5ff':(i===1?'#f5b82e':P.DDG),'rgba(6,5,4,.84)');
+  if(!IN.touch){ const ms=getMoodState(); const qbs=[['[G] ghostbyte',()=>G.openGhostByte()],['[O] ops',()=>G.openOpsHub()],['[B] music',()=>G.cycleMusic()],['[H] mood:'+ms.short.toLowerCase(),()=>openMoodModal()],['[T] cam',()=>G.cycleCamView()],['[M] map',()=>G.hud3.open()],['[C] dash',()=>press('dash')]];
+    let qx=948; for(let i=qbs.length-1;i>=0;i--){ const [lbl,fn]=qbs[i], bw=UI.textW(lbl,1)+14; qx-=bw; UI.box(qx,504,bw,22,i===0?'#00d5ff':(i===3?ms.accent:(i===1?'#f5b82e':P.DDG)),'rgba(6,5,4,.84)');
       if(i===6&&G.mv3&&G.mv3.cd>0){ UI.bar(qx+2,522,bw-4,2,1-G.mv3.cd/0.9,P.GD,P.DDG); }
-      UI.text(lbl,qx+bw/2,509,i===0?'#00d5ff':(i===2?'#32ff85':P.GD),1,'center'); UI.hit(qx,504,bw,22,fn); qx-=4; } }
-  if(G.missions&&G.missions.combo>0){ UI.box(12,110,204,22,'#00d5ff','rgba(4,8,16,.88)'); UI.text(`SHARD CHAIN x${G.missions.combo} · ${G.missions.comboT.toFixed(1)}s`,20,115,'#00d5ff',1); }
+      UI.text(lbl,qx+bw/2,509,i===0?'#00d5ff':(i===3?ms.accent:(i===2?'#32ff85':P.GD)),1,'center'); UI.hit(qx,504,bw,22,fn); qx-=4; } }
+  if(G.missions&&G.missions.combo>0){ const cy=G.hudLeftBottomY||140; UI.box(12,cy,204,22,'#00d5ff','rgba(4,8,16,.88)'); UI.text(`SHARD CHAIN x${G.missions.combo} · ${G.missions.comboT.toFixed(1)}s`,20,cy+5,'#00d5ff',1); G.hudLeftBottomY=cy+26; }
   if(G.banner){ const b=G.banner; b.t=G.t-b.t0; const n=Math.floor(b.t*28); const s='> district: '+b.name; const bw=Math.max(260,UI.textW(s,2)+44); UI.box(480-bw/2,86,bw,54,P.GD,'rgba(6,5,4,.84)'); UI.text(s.slice(0,n),480,94,P.GD,2,'center'); if(b.t>0.6) UI.text(curActLabel()+'  ·  '+b.sub,480,120,P.BONE,1,'center'); if(b.t>3.6) G.banner=null; }
 }
 function trackQuest(){ if(G.pinnedQuest&&G.quests[G.pinnedQuest]&&!G.quests[G.pinnedQuest].done) return G.pinnedQuest; const ks=Object.keys(G.quests).filter(k=>!G.quests[k].done&&k!=='s_tags'); return ks.find(k=>!QUESTS[k].side)||(G.Q&&G.Q.pending()?'__pending':null)||ks[0]; }
@@ -539,27 +626,104 @@ function navTarget(){ const q=G.quests&&trackQuest(); const m=q&&markFor(q);
     const po=portalToward(G.waypoint.zone); if(po) return {x:po.x,z:po.z,label:'waypoint -> '+G.Z[G.waypoint.zone].name,zone:G.waypoint.zone,isPortal:true}; }
   return null; }
 G.navTarget=navTarget;
+G.recenterCam=()=>{
+  if(!player) return;
+  G.cam.recenter={ yaw:player.facing+Math.PI, pitch:.32, t:.28 };
+  G.cam.lastDrag=G.t;
+};
+G.pulseObjectiveTrail=()=>{
+  G.trailOn=true;
+  G.scanT=Math.max(G.scanT||0,3);
+  if(player){ const p=player.group.position; U.pulse.value.set(p.x,0,p.z,U.time.value); }
+  sfx('zap');
+  G.toast('> 3D golden trail & sonar locked',P.GD);
+};
+function compactActionText(raw){
+  if(!raw) return 'Explore district';
+  const clean=String(raw).replace(/\s+/g,' ').replace(/\.$/,'').trim();
+  const talkM=clean.match(/^(Talk to|Find|Report back to|Return .* to|Tell|Ask|Show)\s+([A-Z][A-Za-z0-9_-]*)/);
+  if(clean.length>22&&talkM) return `${talkM[1]} ${talkM[2]}`;
+  if(clean.length<=22) return clean;
+  const firstClause=clean.split(/[.!?;]/)[0].trim();
+  if(firstClause.length<=22) return firstClause;
+  const cut=firstClause.slice(0,21);
+  const sp=cut.lastIndexOf(' ');
+  return (sp>10?cut.slice(0,sp):cut).trimEnd()+'…';
+}
+G.getObjectiveSummary=()=>{
+  if(!player||!G.zone) return null;
+  const p=player.group.position;
+  const yaw=G.cam.yaw;
+  const vb=Math.atan2(-Math.sin(yaw),Math.cos(yaw));
+  const dirs=['N','NE','E','SE','S','SW','W','NW'];
+  const bearingInfo=(tx,tz)=>{
+    const dx=tx-p.x, dz=tz-p.z;
+    const dist=Math.round(Math.hypot(dx,dz));
+    const wb=Math.atan2(dx,-dz);
+    const deg=((wb*180/Math.PI)+360)%360;
+    const cardinal=dirs[Math.round(deg/45)%8];
+    const relDeg=Math.round(Math.atan2(Math.sin(wb-vb),Math.cos(wb-vb))*180/Math.PI);
+    return { dist, cardinal, relDeg, hasTarget:true };
+  };
+  const q=G.quests&&trackQuest();
+  const nt=navTarget();
+  const zoneName=G.zone.name||G.zoneId;
+  if(q){
+    const pend=q==='__pending'&&G.Q&&G.Q.pending();
+    const qid=pend?pend.k:q;
+    const Q=QUESTS[qid];
+    const title=Q?Q.title:qid;
+    const actLabel=Q&&Q.act?`ACT ${['','I','II','III','IV','V','VI'][Q.act]}`:(Q&&Q.side?'SIDE':'MAIN');
+    const actionFull=(pend?pend.text:G.stepText(q))||'Follow the golden trail';
+    const m=markFor(q);
+    const crossZone=!!(m&&m[0]!==G.zoneId);
+    const targetZone=(m&&G.Z[m[0]]&&G.Z[m[0]].name)||zoneName;
+    const actionShort=crossZone?`To ${targetZone}`:compactActionText(actionFull);
+    const nav=nt?bearingInfo(nt.x,nt.z):{ dist:null, cardinal:'', relDeg:0, hasTarget:false };
+    return { kind:'quest', actLabel, title, actionShort, actionFull, zoneName, targetZone, crossZone, waypointActive:!!G.waypoint, ...nav };
+  }
+  if(G.waypoint){
+    const targetZone=(G.Z[G.waypoint.zone]&&G.Z[G.waypoint.zone].name)||G.waypoint.zone;
+    const crossZone=G.waypoint.zone!==G.zoneId;
+    const nav=nt?bearingInfo(nt.x,nt.z):{ dist:null, cardinal:'', relDeg:0, hasTarget:false };
+    return {
+      kind:'waypoint', actLabel:'WAYPOINT', title:targetZone,
+      actionShort:crossZone?`Portal → ${targetZone}`:'Follow custom pin',
+      actionFull:`Custom map waypoint in ${targetZone}.`,
+      zoneName, targetZone, crossZone, waypointActive:true, ...nav
+    };
+  }
+  let near=null, nearD=1e9;
+  for(const n of npcs){
+    if(n.prop||n.refl) continue;
+    const d=Math.hypot(n.sp.group.position.x-p.x,n.sp.group.position.z-p.z);
+    if(d<nearD){ nearD=d; near=n; }
+  }
+  const nearName=near?(near.red?'03ng0cn1':(AG[near.id]?AG[near.id].name:near.id)):null;
+  const nav=near?bearingInfo(near.sp.group.position.x,near.sp.group.position.z):{ dist:null, cardinal:'', relDeg:0, hasTarget:false };
+  return {
+    kind:'explore', actLabel:'EXPLORE', title:zoneName,
+    actionShort:nearName?`Visit ${nearName}`:'Explore district',
+    actionFull:nearName?`Explore ${zoneName} · ${nearName} is nearby.`:`Explore ${zoneName} or open World Map to travel.`,
+    zoneName, targetZone:zoneName, crossZone:false, waypointActive:false, ...nav
+  };
+};
 function markFor(q){ if(q==='__pending'){ const p=G.Q.pending(); return p&&p.mark; } if(QDEF[q]&&G.Q) return G.Q.mark(q); const st=G.quests[q].step; let m=MARK[q]&&MARK[q][st]; if(!m&&q==='q2'&&st===1){ const s=SPAWNS.filter(s=>s.tag==='ember'&&!G.defeated.has(s.id)); if(s[0]) m=['forest',s[0].x,s[0].z]; }
   if(!m&&q==='q4'&&st===1){ const pid=['p1','p2','p3'].find(p=>!G.flags['cut_'+p]); if(pid){ const py=G.Z.relay.objs.pylons[pid]; m=['relay',py.x,py.z]; } } return m; }
 function portalToward(z){ const prev={[G.zoneId]:null}, q=[G.zoneId]; while(q.length){ const c=q.shift(); if(c===z) break; for(const p of G.Z[c].portals){ if(!(p.to in prev)){ prev[p.to]=c; q.push(p.to); } } } if(!(z in prev)) return null; let c=z; while(prev[c]&&prev[c]!==G.zoneId) c=prev[c]; return G.zone.portals.find(p=>p.to===c); }
-function drawToasts(dt){ let y=170; const k=LARGE()?2:1; G.toasts.slice(0,2).forEach(to=>{ to.life-=dt; const a=Math.min(1,to.life); if(a<=0) return; UI.ctx.globalAlpha=a; const w=Math.min(700,UI.textW(to.t,k))+24, hh=k===2?34:24; UI.box(948-w,y,w,hh,P.DDG); UI.text(to.t,936,y+6,to.c,k,'right'); UI.ctx.globalAlpha=1; y+=hh+4; }); G.toasts=G.toasts.filter(t=>t.life>0); }
-function drawTouch(){ if(!IN.touch) return; IN.wantStick=G.mode==='explore'; const X=UI.ctx;
-  if(G.mode==='explore'){ X.strokeStyle='rgba(245,184,46,.4)'; X.lineWidth=2; const sx=IN.stick.active?IN.stick.ox:110, sy=IN.stick.active?IN.stick.oy:400; X.beginPath(); X.arc(sx,sy,50,0,7); X.stroke(); X.fillStyle='rgba(245,184,46,.5)'; X.beginPath(); X.arc(sx+IN.stick.x*40,sy+IN.stick.y*40,16,0,7); X.fill(); }
-  const btn=(x,y,l,a,r=34,hold)=>{ X.fillStyle='rgba(6,5,4,.72)'; X.beginPath(); X.arc(x,y,r,0,7); X.fill(); X.strokeStyle=P.DG; X.lineWidth=2; X.stroke(); UI.text(l,x,y-12,P.GD,2,'center'); UI.hit(x-r,y-r,r*2,r*2,()=>{ if(hold) IN.toggleRun=!IN.toggleRun; else press(a); }); };
-  if(G.mode==='explore'){ btn(896,446,'A','confirm',40); btn(910,236,'=','pause',28); btn(810,500,IN.toggleRun?'>>':'>','run',28,true); btn(820,380,'^','jump',30); btn(740,460,'~','dash',30); btn(910,300,'M','map',24); btn(846,236,'G','ghost',26); btn(846,300,'♪','bgm',24); btn(784,236,'O','ops',24); if(IN.toggleRun) IN.held.add('run'); else if(!IN.kbRun) IN.held.delete('run'); }
-  else if(G.mode==='battle'&&G.B&&G.B.state==='victory'){ btn(896,446,'A','confirm',40); }
-  else if(['battle','menu','shop','dialog','terminal','mini','ghost'].includes(G.mode)){ btn(896,446,'A','confirm',36); btn(820,500,'B','back',28); if(G.mode!=='dialog'||(G.D&&G.D.choices)){ btn(740,400,'^','up',26); btn(740,490,'v','down',26); btn(680,445,'<','left',26); btn(800,445,'>','right',26); } } }
+function drawToasts(dt){ let y=214; const k=LARGE()?2:1; G.toasts.slice(0,2).forEach(to=>{ to.life-=dt; const a=Math.min(1,to.life); if(a<=0) return; UI.ctx.globalAlpha=a; const w=Math.min(700,UI.textW(to.t,k))+24, hh=k===2?34:24; UI.box(948-w,y,w,hh,P.DDG); UI.text(to.t,936,y+6,to.c,k,'right'); UI.ctx.globalAlpha=1; y+=hh+4; }); G.toasts=G.toasts.filter(t=>t.life>0); }
+function drawTouch(){ /* Handled by safe-area responsive DOM Touch Rig & Top HUD Chrome in ux_shell.js */ }
 // ---------------- title / ending ----------------
 function updateTitle(dt){ G.titleT+=dt; const c=G.cam; const a=G.titleT*.06; c.pos.set(Math.sin(a)*34,12+Math.sin(G.titleT*.2)*3,Math.cos(a)*34); c.look.set(0,6,0);
   const opts=titleOpts(); G.tsel=Math.min(G.tsel||0,opts.length-1); if(took('up')){ G.tsel=(G.tsel+opts.length-1)%opts.length; sfx('move'); } if(took('down')){ G.tsel=(G.tsel+1)%opts.length; sfx('move'); }
   if(IN.held.size||IN.clicks.length) G.titleIdle=0; if(took('confirm')&&G.titleT>.5) opts[G.tsel][1](); }
-function titleOpts(){ const o=[]; if(hasSave()){ o.push(['continue',()=>{ sfx('confirm'); loadGame(); }]); o.push(['new game+ (cycle 06:13)',()=>{ sfx('confirm'); loadGame(); G.newGamePlus(); }]); } o.push(['new game',()=>{ sfx('confirm'); G.skipTutNext=false; startNew(); }]); o.push(['new game (skip intro + tutorial)',()=>{ sfx('confirm'); G.skipTutNext=true; startNew(true); }]); o.push(['watch movie commercial',()=>{ sfx('confirm'); G.openCommercial(); }]); o.push(['controls',()=>{ G.showCtl=!G.showCtl; sfx('blip'); }]); return o; }
-function startNew(skipIntro){ newGame(); const go=()=>{ enterZone('hub',false,0,16,Math.PI); G.mode='explore'; G.qstart('q1'); if(!G.skipTutNext) G.startTut(); G.ghostbyte&&G.ghostbyte.greet(); G.dialog('intro'); };
+function titleOpts(){ const o=[]; if(hasSave()){ o.push(['continue',()=>{ sfx('confirm'); loadGame(); }]); o.push(['new game+ (cycle 06:13)',()=>{ sfx('confirm'); loadGame(); G.newGamePlus(); }]); } o.push(['new game',()=>{ sfx('confirm'); G.skipTutNext=false; startNew(); }]); o.push(['new game (skip intro + tutorial)',()=>{ sfx('confirm'); G.skipTutNext=true; startNew(true); }]); o.push(['watch movie commercial',()=>{ sfx('confirm'); G.openCommercial(); }]); o.push(['mood filters (8 live visuals)',()=>{ openMoodModal(); }]); o.push(['controls & touch settings',()=>{ openControlsModal(); }]); return o; }
+function startNew(skipIntro){ newGame(); const go=()=>{ enterZone('hub',false,0,16,Math.PI); G.mode='explore'; G.qstart('q1'); if(!G.skipTutNext) G.startTut(); G.ghostbyte&&G.ghostbyte.greet(); G.showOnboardingHint&&G.showOnboardingHint(true); G.dialog('intro'); };
   if(skipIntro||G.noCine) go(); else G.playCine('intro',go); }
 function drawTitle(t){ const X=UI.ctx; const r=Math.min(1,G.titleT/1.6); X.fillStyle='rgba(6,5,4,.38)'; X.fillRect(0,0,960,540);
   UI.dotText('world of zoth',480,164,7,P.GD,r,G.titleT<2?.15:(Math.sin(t*1.3)>.97?.3:0),t);
   if(G.titleT>1.4){ UI.text('a 1nc0gn30 story  ·  nullai platform',480,224,P.BONE,2,'center'); UI.text('"trust faces, not voices. silence cannot be copied."',480,250,P.DG,1,'center'); }
-  if(G.titleT>2.0){ titleOpts().forEach((o,i)=>{ const y=296+i*30, sel=i===G.tsel; UI.text((sel?'> ':'  ')+o[0],420,y,sel?P.GD:P.DG,2); if(sel) UI.cursor(420+UI.textW('> '+o[0],2)+4,y+4,t); UI.hit(380,y-4,240,28,()=>{ G.tsel=i; o[1](); }); }); }
+  if(G.titleT>2.0){ titleOpts().forEach((o,i)=>{ const y=280+i*29, sel=i===G.tsel; UI.text((sel?'> ':'  ')+o[0],330,y,sel?P.GD:P.DG,2); if(sel) UI.cursor(330+UI.textW('> '+o[0],2)+4,y+4,t); UI.hit(310,y-4,440,26,()=>{ G.tsel=i; o[1](); }); }); }
   if(G.showCtl){ UI.box(220,392,520,132); ((IN.touch||/android=1/.test(location.search))?['left stick moves, drag right side for camera, run toggles','A talks + confirms, B back, G GhostByte AI Guide, ♪ Music Deck','= menu, M map, ^ jump, ~ dash · battle: tap A in gold = crit']:['WASD/arrows move, shift run, C dash, drag/Q/R/T camera','E/space talk + confirm, G GhostByte AI Guide (Voice), B Music Deck','H Graphics Mode (HD/Bloom/CRT), N Voice toggle, M map, J quests']).forEach((l,i)=>UI.text(l,240,412+i*24,P.BONE)); }
   if(G.titleT>61){ const n=Math.floor((G.titleT-61)*10); UI.text('found you'.slice(0,n),480,270,P.RED,2,'center'); }
   UI.text('v1.0 · sovereign director\'s cut',950,524,P.DDG,1,'right'); }
@@ -584,27 +748,31 @@ function drawEnding(t){ const T=G.endT, X=UI.ctx; X.fillStyle=`rgba(6,5,4,${Math
 let last=performance.now();
 function frame(dt){
   G.t+=dt; U.time.value=G.t; pollPad();
-  // clicks on last frame's UI
-  if(IN.clicks.length){ const c=IN.clicks[0]; for(let i=UI.hits.length-1;i>=0;i--){ const h=UI.hits[i]; if(c.x>=h.x&&c.x<=h.x+h.w&&c.y>=h.y&&c.y<=h.y+h.h){ h.fn(); IN.clicks.length=0; break; } } }
+  // clicks on last frame's UI (paused while a DOM modal owns input)
+  const blocked=isModalOpen();
+  if(!blocked && IN.clicks.length){ const c=IN.clicks[0]; for(let i=UI.hits.length-1;i>=0;i--){ const h=UI.hits[i]; if(c.x>=h.x&&c.x<=h.x+h.w&&c.y>=h.y&&c.y<=h.y+h.h){ h.fn(); IN.clicks.length=0; break; } } }
   UI.hits.length=0;
   LIFE_ACC+=dt; if(LIFE_ACC>.12){ LIFE_ACC=0; lifeStep(); }
   if(G.scanT>0) G.scanT-=dt;
   if(G.eatConfirm){ G.eatConfirm--; IN.pressed.delete('confirm'); }
   const M=G.mode;
-  if(M==='title') updateTitle(dt);
-  else if(M==='explore') updateExplore(dt);
-  else if(M==='dialog') updateDialog(dt);
-  else if(M==='battle'){ G.B&&G.B.update(dt); }
-  else if(M==='menu') updateMenu();
-  else if(M==='shop') updateShop();
-  else if(M==='sleep') updateSleep(dt);
-  else if(M==='ending') updateEnding(dt);
-  else if(M==='final') updateFinal(dt);
-  else if(M==='terminal') G.updateTerminal(dt);
-  else if(M==='mini') G.updateMini(dt);
-  else if(M==='map') G.hud3.mapUpdate(dt);
-  else if(M==='cine') G.updateCine(dt);
-  else if(M==='ghost') G.ghostbyte&&G.ghostbyte.updateUI();
+  if(!blocked){
+    if(M!=='explore'){ interact=null; G.interact=null; }
+    if(M==='title') updateTitle(dt);
+    else if(M==='explore') updateExplore(dt);
+    else if(M==='dialog') updateDialog(dt);
+    else if(M==='battle'){ G.B&&G.B.update(dt); }
+    else if(M==='menu') updateMenu();
+    else if(M==='shop') updateShop();
+    else if(M==='sleep') updateSleep(dt);
+    else if(M==='ending') updateEnding(dt);
+    else if(M==='final') updateFinal(dt);
+    else if(M==='terminal') G.updateTerminal(dt);
+    else if(M==='mini') G.updateMini(dt);
+    else if(M==='map') G.hud3.mapUpdate(dt);
+    else if(M==='cine') G.updateCine(dt);
+    else if(M==='ghost') G.ghostbyte&&G.ghostbyte.updateUI();
+  } else if(M==='title') { G.titleT+=dt; const c=G.cam; const a=G.titleT*.06; c.pos.set(Math.sin(a)*34,12+Math.sin(G.titleT*.2)*3,Math.cos(a)*34); c.look.set(0,6,0); }
   if((M==='explore'||M==='dialog'||M==='battle'||M==='mini')&&G.fadeV>0) G.fadeV=Math.max(0,G.fadeV-dt*3);
   if(M==='transition'){ G.trT+=dt; G.fadeV=G.trT<.35?G.trT/.35:Math.max(0,1-(G.trT-.45)/.35); G.glitchT=Math.max(G.glitchT,.3); if(G.trT>=.4&&G.trFn){ const f=G.trFn; G.trFn=null; f(); } if(G.trT>.8){ G.mode='explore'; G.fadeV=0; } }
   if(G.pendingBattle&&(G.mode==='explore'||G.mode==='dialog')&&!G.D){ const b=G.pendingBattle; G.pendingBattle=null; startBattle(b.types,b.opts); }
@@ -661,7 +829,7 @@ function frame(dt){
   const X=UI.ctx; X.imageSmoothingEnabled=false; X.drawImage(glc,0,0);
   // floating battle numbers
   FX.nums.forEach(n=>{ const v=n.p.clone().add(V(0,n.t*1.2,0)).project(camera); if(v.z>1) return; UI.text(n.txt,(v.x+1)/2*960,(1-v.y)/2*540,n.col,2,'center'); });
-  if(G.mode==='title') drawTitle(G.t);
+  if(G.mode==='title'){ if(!isPhotoMode()) drawTitle(G.t); }
   else if(G.mode==='ending') drawEnding(G.t);
   else if(G.mode==='final') drawFinal(G.t);
   else if(G.mode==='terminal') G.drawTerminal(G.t);
@@ -669,12 +837,13 @@ function frame(dt){
   else if(G.mode==='map') G.hud3.mapDraw(G.t);
   else if(G.mode==='cine') G.drawCine(G.t);
   else if(G.mode==='ghost') G.ghostbyte&&G.ghostbyte.drawUI(G.t);
-  else { if(G.mode==='battle'&&G.B) G.B.draw(G.t); else if(G.mode==='explore'||G.mode==='transition') drawHUD(G.t);
+  else { if(G.mode==='battle'&&G.B) G.B.draw(G.t); else if((G.mode==='explore'||G.mode==='transition')&&!isPhotoMode()) drawHUD(G.t);
     if(G.mode==='dialog'){ if(G.B) G.B.draw(G.t); drawDialog(G.t); }
     if(G.mode==='menu') drawMenu(G.t); if(G.mode==='shop') drawShop(G.t);
     if(G.mode==='sleep'&&G.slT>1.2){ const z=Math.floor(G.slT*2)%3; UI.text('z'.repeat(z+1),540,200-z*8,P.GD,2); }
-    drawToasts(dt); }
-  drawTouch();
+    if(G.mode!=='menu'&&!isPhotoMode()) drawToasts(dt); }
+  if(!isPhotoMode()) drawTouch();
+  syncUxShell(G);
   endFrame();
 }
 let LIFE_ACC=0;
@@ -684,9 +853,9 @@ function loop(now){ if(WOZ.manual){ requestAnimationFrame(loop); last=now; retur
 // ---------------- test / capture hooks ----------------
 const WOZ=window.WOZ={ manual:false,
   step(n=1,dt=1/30){ for(let i=0;i<n;i++) frame(dt); },
-  state(){ const p=player.group.position; return { mode:G.mode, zone:G.zoneId, x:p.x, z:p.z, yaw:G.cam.yaw, facing:player.facing, party:JSON.parse(JSON.stringify(G.party)), roster:[...G.roster], active:G.active(), inv:{...G.inv}, bits:G.bits, quests:JSON.parse(JSON.stringify(G.quests)), flags:{...G.flags},
+  state(){ const p=player.group.position; return { mode:G.mode, zone:G.zoneId, x:p.x, z:p.z, yaw:G.cam.yaw, pitch:G.cam.pitch, facing:player.facing, party:JSON.parse(JSON.stringify(G.party)), roster:[...G.roster], active:G.active(), inv:{...G.inv}, bits:G.bits, quests:JSON.parse(JSON.stringify(G.quests)), flags:{...G.flags},
     battle:G.B?{lastMe:G.B.lastMe, state:G.B.state, actor:G.B.actor&&G.B.actor.id, enemies:G.B.enemies.map(e=>({type:e.type,hp:e.hp,alive:e.alive})), party:G.B.party.map(p=>({id:p.id,hp:p.hp,en:p.en,alive:p.alive})), menu:G.B.menu, opts:G.B.state==='menu'?G.B.options().map(o=>o.label):null, result:G.B.result}:null,
-    dialog:G.D?{id:G.D.id,node:G.D.node,choices:G.D.choices&&G.D.choices.map(c=>c[0]),done:G.D.typed>=G.D.d[G.D.node].t.length}:null, interact:interact&&interact.label, foes:foes.map(f=>({id:f.s.id,x:f.obj.group.position.x,z:f.obj.group.position.z})),
+    dialog:G.D?{id:G.D.id,node:G.D.node,choices:G.D.choices&&G.D.choices.map(c=>c[0]),done:G.D.typed>=G.D.d[G.D.node].t.length}:null, interact:interact&&interact.label, interactMode:classifyInteract(interact).mode, objective:G.getObjectiveSummary?G.getObjectiveSummary():null, foes:foes.map(f=>({id:f.s.id,x:f.obj.group.position.x,z:f.obj.group.position.z})),
     npcs:npcs.map(n=>({id:n.id,x:n.sp.group.position.x,z:n.sp.group.position.z})), hasSave:hasSave(), mark:(()=>{ const q=trackQuest(); return q?markFor(q):null; })(), track:trackQuest() }; },
   frame(type='image/png'){ return screen.toDataURL(type); },
   startLog(){ AU.log=[]; WOZ.t0=G.t; AU.clock=()=>G.t-WOZ.t0; if(AU.track) AU.log.push({t:0,type:'music',name:AU.track}); }, async audio(dur){ return renderLog(AU.log,dur); },
@@ -696,5 +865,11 @@ const WOZ=window.WOZ={ manual:false,
     for(const q of ['q1','q2','q3','q4']){ G.quests[q]={step:9,done:true}; } ['kitsune','ignis','vigil'].forEach(id=>G.recruit(id)); ['gate_open','copy_down','core_down','act2_done'].forEach(f=>G.flag(f));
     const order=Object.keys(QDEF).filter(q=>QDEF[q].main); for(const q of order){ if(q===k) break; G.Q.start(q); (QDEF[q].steps||[]).forEach(st=>{ if(st.flag) G.flag(st.flag); (st.items||[]).forEach(([it,n])=>G.give(it,n)); }); G.flag('qd_'+q); G.Q.finish(q); }
     G.D=null; G.mode='explore'; G.rebuildNPCs(); },
-  setLvl(l){ G.roster.forEach(id=>{ G.party[id].lvl=l; G.party[id].xp=0; }); G.healAll(); }, G, press };
+  setLvl(l){ G.roster.forEach(id=>{ G.party[id].lvl=l; G.party[id].xp=0; }); G.healAll(); },
+  back(){ return closeTopMenu(); },
+  closeTopMenu(){ return closeTopMenu(); },
+  onPause(){ resetInputLocks(); },
+  moods:{ list:MOOD_FILTERS, get:getMoodState, set:setMood, setIntensity:setMoodIntensity, cycle:()=>cycleMood(G,sfx), open:openMoodModal },
+  controls:{ get:()=>({...CTL}), save:saveControls, reset:resetControls, open:openControlsModal },
+  G, press };
 boot();

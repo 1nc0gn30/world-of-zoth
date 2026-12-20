@@ -56,6 +56,7 @@ export class Battle{
     }
   }
   addEnemy(t){ const E=ENEMIES[t], n=this.enemies.filter(e=>e.alive).length, j=this.enemies.length; const big=['relay4','sandglass','hunter','blank','archon'].includes(t);
+    if(this.G&&this.G.flag) this.G.flag('seen_enemy_'+t);
     const pos=big? this.at(5.2,2.6) : this.at(2.6+(j%2)*1.1, ((j%3)-1)*1.9 + (j>=3?.9:0));
     let obj; if(E.mesh==='echo'||E.mesh==='copy'){ obj=new Billboard('copy'); obj.facing=Math.atan2(-this.R.x,-this.R.z); this.G.scene.add(obj.group); obj.group.position.copy(pos); }
     else { obj={group:enemyMesh(E.mesh)}; this.G.scene.add(obj.group); obj.group.position.copy(pos); }
@@ -200,6 +201,7 @@ export class Battle{
     const wk=a.isP&&PARTY_PROTO[a.id]&&ENEMY_WEAK[e.type]===PARTY_PROTO[a.id]; if(wk){ d*=1.35; e._breach=1; this.od=Math.min(100,(this.od||0)+15); } else if(a.isP){ e._breach=0; this.od=Math.min(100,(this.od||0)+8); }
     if(e.st.mark>0) d*=1.5; if(e.st.wall>0&&!pierce) d*=.35; return Math.max(1,Math.round(d)); }
   hitE(e,d,col,label){ e.hp=Math.max(0,e.hp-d); e.flash=1; const lb=label||(e._breach?'breach':''); const c=e._breach?'#22d3ee':col; e._breach=0; num(e.obj.group.position.clone().add(V(0,(e.obj.update?2.1:(e.obj.group.userData.h||1.4)+.6),0)),lb?lb+' '+d:d,c);
+    if(this.G.pushFeedbackChip) this.G.pushFeedbackChip(`${lb?lb.toUpperCase()+' ':''}-${d} DMG`, lb==='crit'?'xp':'damage');
     burst(e.obj.group.position.clone().add(V(0,e.obj.update?1:(e.obj.group.userData.h||1.4),0)),col,18,4,.6); this.G.shake(.25);
     if(e.hp<=0){ e.alive=false; sfx('boom'); const bg=['copy','relay4','sandglass','hunter','blank','archon'].includes(e.type); const ep=e.obj.group.position.clone(); dissolve(ep,P.RED,90,bg?8:1.6);
       ringFx(this.G.scene,ep.clone().add(V(0,.2,0)),bg?P.GD:P.RED,bg?3.8:1.8,.6,'y',2);
@@ -250,7 +252,7 @@ export class Battle{
       if(S.reviveAll){ this.party.forEach(p=>{ if(!p.alive){ p.alive=true; p.hp=1; } }); }
       if(S.selfbuff){ a.st.buff=S.selfbuff; if(S.en) a.en=Math.min(a.men,a.en+S.en); burst(ap.clone().add(V(0,.4,0)),col,16,2.5,.7,-3); sfx('charge'); }
       if(S.shieldAll){ this.alive(this.party).forEach(p=>p.st.shield=S.shieldAll); }
-      if(S.heal){ const L=S.target==='ally'?[tgt]:this.alive(this.party); const lvl=G.party[a.id].lvl; L.forEach(p=>{ const h=S.heal+(S.healL||0)*lvl; p.hp=Math.min(p.mhp,p.hp+h); num(p.sp.group.position.clone().add(V(0,2.2,0)),'+'+h,P.GD); burst(p.sp.group.position.clone().add(V(0,1,0)),col,20,2,.9,-2); }); sfx('heal'); }
+      if(S.heal){ const L=S.target==='ally'?[tgt]:this.alive(this.party); const lvl=G.party[a.id].lvl; L.forEach(p=>{ const h=S.heal+(S.healL||0)*lvl; p.hp=Math.min(p.mhp,p.hp+h); num(p.sp.group.position.clone().add(V(0,2.2,0)),'+'+h,P.GD); if(this.G.pushFeedbackChip) this.G.pushFeedbackChip(`+${h} HP`,'heal'); burst(p.sp.group.position.clone().add(V(0,1,0)),col,20,2,.9,-2); }); sfx('heal'); }
       if(S.shield){ this.alive(this.party).forEach(p=>{ p.st.shield=S.shield; ringFx(sc,p.sp.group.position.clone().add(V(0,1,0)),P.GD,1.3,.7,'z',2); }); sfx('block'); }
       if(S.buff){ this.alive(this.party).forEach(p=>{ p.st.buff=S.buff; burst(p.sp.group.position.clone().add(V(0,.3,0)),AG.ignis.color,16,2.5,.7,-3); }); sfx('charge'); }
       if(S.decoy){ a.st.decoy=S.decoy; dissolve(ap.clone(),AG.kitsune.color,50); this.alive(this.enemies).forEach(e=>{ if(e.intent&&e.intent.m.tgt==='one') e.intent.tgt=a; }); sfx('glitch'); }
@@ -283,9 +285,10 @@ export class Battle{
       targets.forEach(p=>{ if(!p.alive) return;
         if(p.st.decoy>0&&single){ num(p.sp.group.position.clone().add(V(0,2.2,0)),'decoy',AG.kitsune.color); dissolve(p.sp.group.position.clone(),AG.kitsune.color,30); sfx('glitch'); p.st.decoy--; return; }
         let d=(e.atk*m.pow*r4*(.9+Math.random()*.2))-p.def*.7; if(p.st.shield>0) d*=.5; if(p.st.guard) d*=.5;
-        let lab=''; if(single&&this.block){ const b=this.block.res; if(b==='parry'){ d=0; lab='parry'; this.chain=Math.min(7,(this.chain||0)+2); p.en=Math.min(p.men,p.en+4); const c=this.dmg(p,e,.85); this.hitE(e,c,P.GD,'counter'); sfx('crit'); this.G.flashFx(.35); } else if(b==='block'){ d*=.5; lab='block'; this.chain=Math.min(7,(this.chain||0)+1); sfx('block'); } else if(b==='dodge'){ d=0; lab='dodge'; this.chain=Math.min(7,(this.chain||0)+1); } else if(d>0){ this.chain=0; } }
+        let lab=''; if(single&&this.block){ const b=this.block.res; if(b==='parry'){ d=0; lab='parry'; this.chain=Math.min(7,(this.chain||0)+2); p.en=Math.min(p.men,p.en+4); const c=this.dmg(p,e,.85); this.hitE(e,c,P.GD,'counter'); sfx('parry'); this.G.flashFx(.35); } else if(b==='block'){ d*=.5; lab='block'; this.chain=Math.min(7,(this.chain||0)+1); sfx('block'); } else if(b==='dodge'){ d=0; lab='dodge'; this.chain=Math.min(7,(this.chain||0)+1); } else if(d>0){ this.chain=0; } }
         d=Math.max(lab==='parry'||lab==='dodge'?0:1,Math.round(d)); p.hp=Math.max(0,p.hp-d); if(d>0){ p.flash=1; sfx('hurt'); }
         num(p.sp.group.position.clone().add(V(0,2.3,0)),lab?lab+(d?' '+d:''):d,lab?P.GD:P.RED);
+        if(this.G.pushFeedbackChip) this.G.pushFeedbackChip(lab?(lab.toUpperCase()+(d?` -${d} HP`:'!')):`-${d} HP`, lab==='parry'||lab==='dodge'?'pickup':'damage');
         const pc=lab==='parry'?P.GD:P.RED; beam(sc,ep,p.sp.group.position.clone().add(V(0,1.1,0)),pc,.4,1); burst(p.sp.group.position.clone().add(V(0,1,0)),pc,lab==='parry'?20:14,3,.5); if(lab==='parry') ringFx(sc,p.sp.group.position.clone().add(V(0,1,0)),P.GD,1.4,.5,'z'); this.G.shake(lab==='parry'?.15:.3);
         if(m.drain){ const dr=Math.min(p.en,m.drain); p.en-=dr; num(p.sp.group.position.clone().add(V(0,1.7,0)),'-'+dr+' EN',P.RED); }
         if(m.confuse){ if(this.G.has('foxfire.lantern')&&mv==='borrow'){ this.say('The foxfire shows its face. The borrowed voice fails.',1.6); ringFx(sc,p.sp.group.position.clone().add(V(0,1,0)),AG.kitsune.color,1.5,.6,'z'); } else { p.st.confused=1; this.say(`${p.name} hears a teammate's voice...`,1.6); } }
@@ -304,8 +307,9 @@ export class Battle{
     if(this.opts.tag==='ember') loot.push('signal.ember');
     this.party.forEach(p=>{ const m=this.G.party[p.id]; m.hp=p.alive?p.hp:1; m.en=p.en; });
     loot.forEach(it=>this.G.give(it,1)); this.G.bits+=bits;
+    if(bits>0&&this.G.pushFeedbackChip) this.G.pushFeedbackChip(`+${bits} BITS`,'pickup');
     const ups=this.G.gainXP(this.party.map(p=>p.id),xp);
-    this.result={xp,bits,loot,ups}; this.G.ach&&this.G.ach('first_win'); if(this.opts.boss) this.enemies.forEach(e=>e.E.boss&&this.G.ach('boss_'+e.type)); if(ups.length) this.events.push({t:.4,f:()=>sfx('level')});
+    this.result={xp,bits,loot,ups}; this.G.ach&&this.G.ach('first_win'); if(this.opts.boss) this.enemies.forEach(e=>e.E.boss&&this.G.ach('boss_'+e.type)); if(ups.length) this.events.push({t:.4,f:()=>sfx('levelup')});
   }
   finish(){ if(this.done) return; this.done=true;
     if(this.state==='defeat') this.result='lose';

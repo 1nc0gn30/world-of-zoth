@@ -503,8 +503,6 @@ export function initGhostByte(G, { scene, player, postU }) {
     // Header
     UI.box(20, 14, 920, 44, '#00d5ff', 'rgba(6,10,18,0.96)');
     UI.text('GHOSTBYTE · 3D AI COMPANION & SOVEREIGN ACADEMY', 36, 24, '#00d5ff', 2);
-    UI.text('[G/ESC] close', 924, 28, P.DG, 1, 'right');
-    UI.hit(830, 18, 104, 34, () => { G.mode = GB.prevMode || 'explore'; sfx('cancel'); });
 
     // Left Column: 10 AI Chapters List
     UI.box(20, 66, 306, 408, P.DDG, 'rgba(6,8,14,0.94)');
@@ -570,7 +568,7 @@ export function initGhostByte(G, { scene, player, postU }) {
     // Bottom Action Bar: Music Deck, Graphics Mode, Sovereign Ops, Null Academy
     const btns = [
       { x: 20, w: 222, lbl: `[B] MUSIC: ${(MUSIC_DECK[AU.deckIdx] || MUSIC_DECK[0]).name.split('·')[0].trim().slice(0, 14)}`, col: '#32ff85', fn: () => G.cycleMusic() },
-      { x: 250, w: 205, lbl: `[H] GFX: ${GFX_MODES[GB.gfxIdx].name.toUpperCase()}`, col: '#00d5ff', fn: () => G.cycleGfxMode() },
+      { x: 250, w: 205, lbl: `[H] MOOD: ${(G.getMoodState ? G.getMoodState().short : GFX_MODES[GB.gfxIdx].name).toUpperCase()}`, col: '#00d5ff', fn: () => (G.openMoods ? G.openMoods() : G.cycleGfxMode()) },
       { x: 463, w: 228, lbl: '[O] SOVEREIGN OPS (4 MISSIONS)', col: '#f5b82e', fn: () => { stopVoice(); G.openOpsHub && G.openOpsHub(); } },
       { x: 699, w: 241, lbl: 'NULL ACADEMY (20 AI LABS)', col: '#a855f7', fn: () => { stopVoice(); G.openAcademy && G.openAcademy(); } },
     ];

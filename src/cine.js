@@ -61,6 +61,7 @@ export function initCine(G, api){
   function finish(){ clearCast(); C.on=false; const pl=api.player(); pl.group.visible=true; pl.pose=null; G.mode='explore';
     const d=onDone; onDone=null; if(d) { d(); return; }
     if(saved&&saved.zone){ api.enterZone(saved.zone,true,saved.x,saved.z); music(G.zone.music); } }
+  G.skipCine=()=>{ if(C.on){ sfx('cancel'); finish(); } };
   G.updateCine=dt=>{ st+=dt; C.shotI=shotI; C.st=st; C.t+=dt; const k=Math.min(1,st/shot.d), e=k*k*(3-2*k); const c=G.cam; c.pos.set(shot.from[0]+(shot.to[0]-shot.from[0])*e, shot.from[1]+(shot.to[1]-shot.from[1])*e, shot.from[2]+(shot.to[2]-shot.from[2])*e); c.look.set(...shot.look);
     cast.forEach(b=>b.update(dt,c.yaw,api.camera.position));
     if(took('pause')||took('back')||(C.t>1&&took('confirm')&&IN.held.has('run'))){ sfx('cancel'); finish(); return; }

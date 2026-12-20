@@ -117,24 +117,268 @@ export const SFX={
   sleep:(c,d,t)=>{[69,65,62,57].forEach((m,i)=>osc(c,d,'triangle',N(m),t+i*.25,.4,.12));},
   step:(c,d,t)=>nz(c,d,t,.02,.02,{bp:1800}),
   red:(c,d,t)=>{osc(c,d,'sawtooth',N(38),t,.5,.12,{a:.05}); osc(c,d,'sawtooth',N(39),t,.5,.1,{a:.05});},
+  // v0.8.0 crisp tactile procedural SFX
+  parry:(c,d,t)=>{
+    osc(c,d,'triangle',N(86),t,.06,.14,{a:.002});
+    osc(c,d,'sq',N(93),t+.012,.09,.09,{duty:.125,a:.002});
+    osc(c,d,'sine',N(98),t+.035,.18,.11,{a:.004});
+    nz(c,d,t,.05,.09,{hp:5200});
+  },
+  pickup:(c,d,t)=>{
+    osc(c,d,'triangle',N(81),t,.06,.1,{a:.003});
+    osc(c,d,'sine',N(88),t+.05,.12,.11,{a:.003});
+    osc(c,d,'sq',N(93),t+.1,.08,.05,{duty:.25,a:.003});
+  },
+  levelup:(c,d,t)=>{
+    [62,66,69,74,78,81,86].forEach((m,i)=>osc(c,d,'triangle',N(m),t+i*.06,.16,.11,{a:.004}));
+    [74,78,81].forEach((m)=>osc(c,d,'sine',N(m),t+.42,.45,.075,{a:.02}));
+  },
+  warp:(c,d,t)=>{
+    osc(c,d,'sine',240,t,.34,.11,{slide:3.4,a:.015});
+    osc(c,d,'triangle',N(74),t+.08,.28,.075,{slide:1.5,a:.01});
+    nz(c,d,t,.26,.07,{bp:2200});
+  },
+  ui_tap:(c,d,t)=>{
+    osc(c,d,'sine',980,t,.024,.065,{slide:.72,a:.001});
+  },
 };
+
+// District-aware gentle cyber-ambient drone chord voicings (MIDI notes)
+export const DISTRICT_DRONES={
+  hub:[50,57,62,64],       // Dsus2 / Dm9 urban hum
+  forest:[53,60,64,69],    // Fmaj7 calm twilight woods
+  relay:[50,51,57,62],     // Dm(b9) subterranean tension
+  fiber:[50,55,62,65],     // Dm11 glass conduit shimmer
+  clock:[43,50,55,58],     // Gm9 clockwork pulse
+  streets:[45,52,55,60],   // Am7 rain-slick asphalt
+  foundry:[38,45,50,53],   // Deep furnace D sub-fifth
+  caves:[46,50,53,57],     // Bbmaj7 cavern echo
+  mirrors:[45,52,57,64],   // A5/9 crystal reflection
+  deep:[38,45,53,57],      // Abyssal trench drone
+  abyss:[38,43,50,51],     // Void bass resonance
+  skyline:[48,55,60,64],   // Cmaj7 neon altitude
+  citadel:[38,45,50,56],   // Citadel tritone tension
+  stack:[50,57,60,65],     // Infinite stack harmonic
+  loom:[41,48,53,60],      // Quantum loom pad
+  vault:[43,50,53,58],     // Chrono vault resonance
+  astral:[48,55,62,67],    // Astral fifths shimmer
+  omega:[38,45,51,57],     // Omega horizon drone
+};
+
+const AUDIO_MUTE_KEY='woz_audio_muted_v1';
+let audioListeners=[];
+let gestureArmed=false;
+
+function readSavedMute(){
+  try{ return localStorage.getItem(AUDIO_MUTE_KEY)==='1'; }catch(_){ return false; }
+}
+function persistMute(m){
+  try{ localStorage.setItem(AUDIO_MUTE_KEY, m?'1':'0'); }catch(_){}
+}
+
+const HAPTIC_PATTERNS={
+  crit:[16,24,26],
+  parry:[12,18,22],
+  heal:[10,16,14],
+  levelup:[14,26,18,26,32],
+  level:[14,26,18,26,32],
+  warp:[12,20,16],
+  pickup:10,
+  hit:8,
+  ui_tap:6,
+};
+
+export function tacticalHaptic(kind='ui_tap'){
+  try{
+    if(typeof window!=='undefined'){
+      // Respect Controls modal haptics toggle when present
+      try{
+        const raw=localStorage.getItem('woz_controls_v1');
+        if(raw){ const c=JSON.parse(raw); if(c&&c.haptics===false) return; }
+      }catch(_){}
+      if(window.ZothAndroid&&typeof window.ZothAndroid.haptic==='function'){
+        window.ZothAndroid.haptic(String(kind));
+        return;
+      }
+      if(typeof navigator!=='undefined'&&typeof navigator.vibrate==='function'){
+        const pat=HAPTIC_PATTERNS[kind];
+        if(pat) navigator.vibrate(pat);
+      }
+    }
+  }catch(_){}
+}
+
 // ---------- live engine ----------
-export const AU={ ctx:null, music:null, sfx:null, track:null, lockedTrack:null, deckIdx:0, ducked:false, nextT:0, idx:0, on:true, musicOn:true, log:null, clock:()=>0, timer:null };
-export function duckMusic(on){ AU.ducked=!!on; if(AU.music&&AU.ctx){ const target=AU.musicOn?(AU.ducked?.14:.55):0; AU.music.gain.setTargetAtTime(target,AU.ctx.currentTime,.08); } }
+const initMuted=readSavedMute();
+export const AU={
+  ctx:null, master:null, music:null, sfx:null, droneGain:null, droneNodes:[],
+  zoneId:'hub', track:null, lockedTrack:null, deckIdx:0, ducked:false,
+  nextT:0, idx:0, on:!initMuted, musicOn:!initMuted, muted:initMuted,
+  log:null, clock:()=>0, timer:null
+};
+
+export function isAudioMuted(){ return !!AU.muted; }
+
+export function onAudioChange(fn){
+  if(typeof fn==='function') audioListeners.push(fn);
+}
+
+function emitAudioChange(){
+  audioListeners.forEach(fn=>{ try{ fn({muted:AU.muted,on:AU.on,musicOn:AU.musicOn}); }catch(_){} });
+}
+
+function applyMasterGain(){
+  if(!AU.ctx) return;
+  const now=AU.ctx.currentTime;
+  if(AU.master) AU.master.gain.setTargetAtTime(AU.muted?0:1, now, .04);
+  if(AU.music){
+    const target=(!AU.muted&&AU.musicOn)?(AU.ducked?.14:.55):0;
+    AU.music.gain.setTargetAtTime(target, now, .06);
+  }
+  if(AU.droneGain){
+    const dTarget=(!AU.muted&&AU.musicOn)?(AU.ducked?.045:.11):0;
+    AU.droneGain.gain.setTargetAtTime(dTarget, now, .18);
+  }
+}
+
+export function setAudioMuted(muted){
+  AU.muted=!!muted;
+  AU.on=!AU.muted;
+  AU.musicOn=!AU.muted;
+  persistMute(AU.muted);
+  if(!AU.muted) initAudio();
+  applyMasterGain();
+  if(typeof window!=='undefined'&&window.G&&window.G.settings){
+    window.G.settings.music=AU.musicOn;
+    window.G.settings.sfx=AU.on;
+  }
+  emitAudioChange();
+  if(!AU.muted) sfx('ui_tap');
+  return AU.muted;
+}
+
+export function toggleAudio(){
+  return setAudioMuted(!AU.muted);
+}
+
+function rebuildDistrictDrone(){
+  if(!AU.ctx||!AU.droneGain) return;
+  const now=AU.ctx.currentTime;
+  // Cleanly release old drone oscillators
+  AU.droneNodes.forEach(({o,g})=>{
+    try{
+      g.gain.cancelScheduledValues(now);
+      g.gain.setValueAtTime(g.gain.value, now);
+      g.gain.linearRampToValueAtTime(0, now+.35);
+      o.stop(now+.4);
+    }catch(_){}
+  });
+  AU.droneNodes=[];
+  const chord=DISTRICT_DRONES[AU.zoneId]||DISTRICT_DRONES.hub;
+  chord.forEach((midi,idx)=>{
+    try{
+      const o=AU.ctx.createOscillator();
+      const g=AU.ctx.createGain();
+      o.type=idx===0?'sine':'triangle';
+      const detune=(idx-1.5)*3.2;
+      o.frequency.setValueAtTime(N(midi), now);
+      o.detune.setValueAtTime(detune, now);
+      const voiceVol=idx===0?.34:.18;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(voiceVol, now+.6);
+      o.connect(g);
+      g.connect(AU.droneGain);
+      o.start(now);
+      AU.droneNodes.push({o,g});
+    }catch(_){}
+  });
+}
+
+export function setDistrictDrone(zoneId){
+  const clean=String(zoneId||'hub');
+  if(AU.zoneId===clean && AU.droneNodes.length>0) return;
+  AU.zoneId=clean;
+  if(AU.ctx) rebuildDistrictDrone();
+}
+
+export function armAudioGestureUnlock(){
+  if(gestureArmed||typeof window==='undefined') return;
+  gestureArmed=true;
+  const unlock=()=>{
+    initAudio();
+    if(AU.ctx&&AU.ctx.state==='running'){
+      window.removeEventListener('pointerdown',unlock,true);
+      window.removeEventListener('touchstart',unlock,true);
+      window.removeEventListener('keydown',unlock,true);
+    }
+  };
+  window.addEventListener('pointerdown',unlock,true);
+  window.addEventListener('touchstart',unlock,true);
+  window.addEventListener('keydown',unlock,true);
+}
+
+export function duckMusic(on){
+  AU.ducked=!!on;
+  applyMasterGain();
+}
+
 export function cycleMusicDeck(){ AU.deckIdx=(AU.deckIdx+1)%MUSIC_DECK.length; const item=MUSIC_DECK[AU.deckIdx]; AU.lockedTrack=item.id; if(item.id){ music(item.id,true); } else if(typeof window!=='undefined'&&window.G&&window.G.zone){ music(window.G.zone.music,true); } return item; }
+
 export function initAudio(){
-  if(AU.ctx) { if(AU.ctx.state==='suspended') AU.ctx.resume(); return; }
-  try{ AU.ctx=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ return; }
-  const comp=AU.ctx.createDynamicsCompressor(); comp.connect(AU.ctx.destination);
-  AU.music=AU.ctx.createGain(); AU.music.gain.value=AU.musicOn?(AU.ducked?.14:.55):0; AU.music.connect(comp);
-  AU.sfx=AU.ctx.createGain(); AU.sfx.gain.value=.8; AU.sfx.connect(comp);
+  if(AU.ctx){
+    if(AU.ctx.state==='suspended'){ try{ AU.ctx.resume(); }catch(_){} }
+    applyMasterGain();
+    return;
+  }
+  try{
+    const AC=window.AudioContext||window.webkitAudioContext;
+    if(!AC) return;
+    AU.ctx=new AC();
+  }catch(_){ return; }
+  const comp=AU.ctx.createDynamicsCompressor();
+  comp.connect(AU.ctx.destination);
+  AU.master=AU.ctx.createGain();
+  AU.master.gain.value=AU.muted?0:1;
+  AU.master.connect(comp);
+
+  AU.music=AU.ctx.createGain();
+  AU.music.gain.value=(!AU.muted&&AU.musicOn)?(AU.ducked?.14:.55):0;
+  AU.music.connect(AU.master);
+
+  AU.sfx=AU.ctx.createGain();
+  AU.sfx.gain.value=.8;
+  AU.sfx.connect(AU.master);
+
+  const droneLp=AU.ctx.createBiquadFilter();
+  droneLp.type='lowpass';
+  droneLp.frequency.value=620;
+  droneLp.Q.value=0.7;
+  AU.droneGain=AU.ctx.createGain();
+  AU.droneGain.gain.value=(!AU.muted&&AU.musicOn)?(AU.ducked?.045:.11):0;
+  AU.droneGain.connect(droneLp);
+  droneLp.connect(AU.master);
+  rebuildDistrictDrone();
+
   AU.timer=setInterval(tick,25);
 }
-function tick(){ const c=AU.ctx; if(!c||!AU.track||!AU.musicOn) return; const tr=TRACKS[AU.track]; const s16=60/tr.bpm/4;
+
+function tick(){ const c=AU.ctx; if(!c||!AU.track||!AU.musicOn||AU.muted) return; const tr=TRACKS[AU.track]; if(!tr) return; const s16=60/tr.bpm/4;
   if(AU.nextT<c.currentTime) AU.nextT=c.currentTime+.05;
   while(AU.nextT<c.currentTime+.18){ step(c,AU.music,AU.track,AU.idx,AU.nextT); AU.idx++; AU.nextT+=s16; } }
+
 export function music(name,force=false){ const eff=(!force&&AU.lockedTrack&&name!==null)?AU.lockedTrack:name; if(AU.log && AU.track!==eff) AU.log.push({t:AU.clock(),type:'music',name:eff}); if(AU.track===eff) return; AU.track=eff; AU.idx=0; if(AU.ctx) AU.nextT=AU.ctx.currentTime+.08; }
-export function sfx(name){ if(AU.log) AU.log.push({t:AU.clock(),type:'sfx',name}); if(!AU.ctx||!AU.on||AU.log) return; const f=SFX[name]; if(f) f(AU.ctx,AU.sfx,AU.ctx.currentTime+.005); }
+
+export function sfx(name){
+  if(AU.log) AU.log.push({t:AU.clock(),type:'sfx',name});
+  if(['crit','parry','heal','level','levelup','warp'].includes(name)){
+    tacticalHaptic(name);
+  }
+  if(!AU.ctx||!AU.on||AU.muted||AU.log) return;
+  const f=SFX[name];
+  if(f){
+    try{ f(AU.ctx,AU.sfx,AU.ctx.currentTime+.005); }catch(_){}
+  }
+}
 // ---------- offline render for gameplay captures ----------
 export async function renderLog(log,dur){
   const sr=48000, c=new OfflineAudioContext(2,Math.ceil(sr*dur),sr); const comp=c.createDynamicsCompressor(); comp.connect(c.destination);

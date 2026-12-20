@@ -4,7 +4,7 @@
  * Strict Brand Siloing:
  *   • @1nc0gn30         — Strictly World of Zoth & 1nc0gn30 (24 1080p Commercials + 4-Image Gameplay Carousels)
  *   • @zoth_os          — Strictly ZothOS Linux, Amnesic Boot, Security Enclave & Kernel (1080p Reels + 4-Image OS Carousels)
- *   • @nullaitech  — Strictly NullAI Platform Systems Architecture, Web Perf & Dev Tools (1080p Reels + 4-Image Tool Carousels)
+ *   • @nealfraziertech — Strictly NullAI Platform Systems Architecture, Web Perf & Dev Tools (1080p Reels + 4-Image Tool Carousels)
  *   • @dinorawrai       — PAUSED & 100% ISOLATED until dedicated DinoRawrAI folder is configured (zero cross-brand links)
  *   • @zothstudio       — PAUSED until account password recovery
  *
@@ -25,11 +25,24 @@ const VAULT_DIR = path.join(process.env.HOME || '/home/zoth', '.config', 'zoth-v
 const VAULT_ENV = path.join(VAULT_DIR, 'x.env');
 const PENDING_OAUTH = path.join(VAULT_DIR, 'x_pending_oauth.json');
 const STATE_FILE = path.join(VAULT_DIR, 'x_campaign_state.json');
+const LEDGER_FILE = path.join(VAULT_DIR, 'x_credit_ledger.json');
 const WEEKLY_QUEUE_FILE = path.join(ROOT, 'tools', 'weekly_content_queue.json');
 const TOOL_SHOWCASES_FILE = path.join(ROOT, 'tools', 'zoth_studio_tool_showcases.json');
 
 // Active accounts right now (dinorawrai & zothstudio strictly paused)
-const ACTIVE_ACCOUNTS = ['1nc0gn30', 'zoth_os', 'nullaitech'];
+const ACTIVE_ACCOUNTS = ['1nc0gn30', 'zoth_os', 'nealfraziertech'];
+
+// $25/mo X API Credit-Safe Budget Formula:
+//   • Post with clickable URL: $0.200  |  Native media/text post (no URL): $0.015
+//   • 3 runs/day × 3 accounts = 9 posts/day:
+//       - 1 flagship link post/account/day (3 × $0.200 = $0.600/day)
+//       - 2 zero-link media posts/account/day (6 × $0.015 = $0.090/day)
+//       = $0.690/day -> $21.39/31-day month (leaves $3.61 buffer under $25)
+const COST_POST_LINK = 0.20;
+const COST_POST_PLAIN = 0.015;
+const MONTHLY_BUDGET_USD = 23.00; // Hard cap ($2 reserve under $25 for manual posts)
+const DAILY_BUDGET_USD = 0.75;
+const MAX_LINK_POSTS_PER_ACCOUNT_PER_DAY = 1;
 
 fs.mkdirSync(VAULT_DIR, { recursive: true, mode: 0o700 });
 
@@ -427,12 +440,13 @@ export function generatePostForSlot(account, day, slot) {
     }
   }
 
-  // 0b. For @zoth_os, @nullaitech, and @zothstudio, showcase Live Working Zoth Studio Tool Videos on Slots 1, 3, 4, 5
-  if ((h === 'zoth_os' || h === 'nullaitech' || h === 'zothstudio') && [1, 3, 4, 5].includes(slot) && fs.existsSync(TOOL_SHOWCASES_FILE)) {
+  // 0b. For @zoth_os, @nealfraziertech, and @zothstudio, showcase Live Working Zoth Studio Tool Videos on Slots 1, 3, 4, 5
+  const poolKey = h === 'nealfraziertech' ? 'nullaitech' : h;
+  if ((h === 'zoth_os' || h === 'nealfraziertech' || h === 'zothstudio') && [1, 3, 4, 5].includes(slot) && fs.existsSync(TOOL_SHOWCASES_FILE)) {
     try {
       const showcases = JSON.parse(fs.readFileSync(TOOL_SHOWCASES_FILE, 'utf8'));
       const pool = showcases.filter(item =>
-        (h === 'zothstudio' || item.account === h) &&
+        (h === 'zothstudio' || item.account === poolKey) &&
         item.videoFile &&
         fs.existsSync(item.videoFile)
       );
@@ -451,7 +465,7 @@ export function generatePostForSlot(account, day, slot) {
   if (fs.existsSync(WEEKLY_QUEUE_FILE)) {
     try {
       const q = JSON.parse(fs.readFileSync(WEEKLY_QUEUE_FILE, 'utf8'));
-      const list = q.accounts && q.accounts[h];
+      const list = q.accounts && (q.accounts[h] || q.accounts[poolKey]);
       if (Array.isArray(list)) {
         const wDay = (dIdx % 7) + 1;
         const match = list.find(item => item.day === wDay && item.slot === slot);
@@ -541,8 +555,8 @@ export function generatePostForSlot(account, day, slot) {
     };
   }
 
-  // ── 3. @nullaitech (Strictly NullAI Platform Systems Architecture & Engineering) ──
-  if (h === 'nullaitech') {
+  // ── 3. @nealfraziertech (Strictly NullAI Platform Systems Architecture & Engineering) ──
+  if (h === 'nealfraziertech') {
     if (slot === 1) {
       const v = NFT_VIDEOS[dIdx % NFT_VIDEOS.length];
       return {
@@ -582,6 +596,32 @@ function loadState() {
   if (fs.existsSync(STATE_FILE)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+      if (parsed && parsed.accounts && parsed.accounts.nullaitech) {
+        // Merge mislabeled nullaitech progress back into real @nealfraziertech handle
+        const src = parsed.accounts.nullaitech;
+        const dst = parsed.accounts.nealfraziertech || { day: 1, nextSlot: 1, history: [] };
+        const seenIds = new Set((dst.history || []).map(x => x.id).filter(Boolean));
+        const mergedHist = [...(dst.history || [])];
+        for (const item of (src.history || [])) {
+          if (!item.id || !seenIds.has(item.id)) {
+            mergedHist.push({
+              ...item,
+              url: item.url ? item.url.replace('x.com/nullaitech/', 'x.com/nealfraziertech/') : item.url
+            });
+            if (item.id) seenIds.add(item.id);
+          }
+        }
+        const srcRank = (src.day || 1) * 10 + (src.nextSlot || 1);
+        const dstRank = (dst.day || 1) * 10 + (dst.nextSlot || 1);
+        parsed.accounts.nealfraziertech = {
+          day: srcRank >= dstRank ? (src.day || 1) : (dst.day || 1),
+          nextSlot: srcRank >= dstRank ? (src.nextSlot || 1) : (dst.nextSlot || 1),
+          paused: false,
+          history: mergedHist
+        };
+        delete parsed.accounts.nullaitech;
+        saveState(parsed);
+      }
       return parsed;
     } catch (_) {}
   }
@@ -590,7 +630,7 @@ function loadState() {
     accounts: {
       '1nc0gn30':        { day: 1, nextSlot: 3, history: [] },
       'zoth_os':         { day: 1, nextSlot: 2, history: [] },
-      'nullaitech': { day: 1, nextSlot: 2, history: [] },
+      'nealfraziertech': { day: 1, nextSlot: 2, history: [] },
       'dinorawrai':      { day: 1, nextSlot: 1, paused: true, history: [] },
       'zothstudio':      { day: 1, nextSlot: 1, paused: true, history: [] }
     }
@@ -599,6 +639,101 @@ function loadState() {
 
 function saveState(st) {
   fs.writeFileSync(STATE_FILE, JSON.stringify(st, null, 2), { mode: 0o600 });
+}
+
+function todayKey() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function monthKey() {
+  return todayKey().slice(0, 7);
+}
+
+function loadLedger() {
+  if (fs.existsSync(LEDGER_FILE)) {
+    try { return JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8')); } catch (_) {}
+  }
+  return { months: {}, days: {} };
+}
+
+function saveLedger(ledger) {
+  fs.writeFileSync(LEDGER_FILE, JSON.stringify(ledger, null, 2), { mode: 0o600 });
+}
+
+function hasClickableUrl(text) {
+  return /https?:\/\/\S+/i.test(text) || /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|tech|si|pro|ai|dev|app|gg|xyz)\b/i.test(text);
+}
+
+function stripClickableLinks(text) {
+  let out = String(text || '');
+  // Remove full URLs cleanly
+  out = out.replace(/https?:\/\/\S+/gi, '').trim();
+  // Defang any bare domains so X does not auto-link and trigger the $0.20 link tax
+  out = out.replace(/\b([a-z0-9-]+(?:\.[a-z0-9-]+)*)\.(com|net|org|io|tech|si|pro|ai|dev|app|gg|xyz)(\/\S*)?/gi, (_, host, tld) => `${host} [dot] ${tld}`);
+  // Clean up dangling colons / double spaces left after URL removal
+  out = out
+    .replace(/(Play free in browser|Explore our latest builds|Watch it working live inside Zoth Studio[^:\n]*):\s*(?=\n|#|$)/gi, '$1 (link in bio)')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (!/link in bio/i.test(out)) {
+    out = `${out}\n\n🔗 Link in bio`;
+  }
+  return out;
+}
+
+function prepareBudgetedPost(handle, rawText, ledger) {
+  const mk = monthKey();
+  const dk = todayKey();
+  const mRec = ledger.months[mk] || { spentUsd: 0, posts: 0, linkPosts: 0, plainPosts: 0 };
+  const dRec = ledger.days[dk] || { spentUsd: 0, posts: 0, linkPostsByAccount: {} };
+  const acctLinksToday = (dRec.linkPostsByAccount && dRec.linkPostsByAccount[handle]) || 0;
+
+  let text = rawText;
+  let wantsLink = hasClickableUrl(text);
+  const canAffordLink =
+    acctLinksToday < MAX_LINK_POSTS_PER_ACCOUNT_PER_DAY &&
+    (mRec.spentUsd + COST_POST_LINK) <= MONTHLY_BUDGET_USD &&
+    (dRec.spentUsd + COST_POST_LINK) <= DAILY_BUDGET_USD;
+
+  let mode = 'plain';
+  if (wantsLink && canAffordLink) {
+    mode = 'link';
+  } else if (wantsLink) {
+    text = stripClickableLinks(text);
+    mode = 'plain-optimized';
+  }
+
+  const estCost = hasClickableUrl(text) ? COST_POST_LINK : COST_POST_PLAIN;
+  if ((mRec.spentUsd + estCost) > MONTHLY_BUDGET_USD) {
+    return { skip: true, reason: `monthly budget cap reached ($${mRec.spentUsd.toFixed(3)} / $${MONTHLY_BUDGET_USD.toFixed(2)})` };
+  }
+  if ((dRec.spentUsd + estCost) > DAILY_BUDGET_USD) {
+    return { skip: true, reason: `daily pacing cap reached ($${dRec.spentUsd.toFixed(3)} / $${DAILY_BUDGET_USD.toFixed(2)})` };
+  }
+  return { skip: false, text, estCost, mode };
+}
+
+function recordLedgerSpend(handle, estCost, isLink, ledger) {
+  const mk = monthKey();
+  const dk = todayKey();
+  if (!ledger.months[mk]) ledger.months[mk] = { spentUsd: 0, posts: 0, linkPosts: 0, plainPosts: 0 };
+  if (!ledger.days[dk]) ledger.days[dk] = { spentUsd: 0, posts: 0, linkPostsByAccount: {} };
+  ledger.months[mk].spentUsd = +(ledger.months[mk].spentUsd + estCost).toFixed(4);
+  ledger.months[mk].posts += 1;
+  if (isLink) ledger.months[mk].linkPosts += 1;
+  else ledger.months[mk].plainPosts += 1;
+
+  ledger.days[dk].spentUsd = +(ledger.days[dk].spentUsd + estCost).toFixed(4);
+  ledger.days[dk].posts += 1;
+  if (isLink) {
+    ledger.days[dk].linkPostsByAccount[handle] = (ledger.days[dk].linkPostsByAccount[handle] || 0) + 1;
+  }
+  saveLedger(ledger);
 }
 
 async function main() {
@@ -669,8 +804,11 @@ async function main() {
   }
 
   if (args.includes('--status')) {
-    const handles = ['1nc0gn30', 'zoth_os', 'nullaitech', 'dinorawrai', 'zothstudio'];
+    const handles = ['1nc0gn30', 'zoth_os', 'nealfraziertech', 'dinorawrai', 'zothstudio'];
     const st = loadState();
+    const ledger = loadLedger();
+    const mRec = ledger.months[monthKey()] || { spentUsd: 0, posts: 0, linkPosts: 0, plainPosts: 0 };
+    const dRec = ledger.days[todayKey()] || { spentUsd: 0, posts: 0 };
     console.log('==============================================================================');
     console.log('🔐 ZOTH VAULT — BRAND-ISOLATED X NETWORK & 90-DAY VIDEO/CAROUSEL STATUS');
     console.log('==============================================================================');
@@ -686,6 +824,9 @@ async function main() {
           : '⏸️  PAUSED (Awaiting Brand Folder)';
       console.log(`• @${h.padEnd(16)} : ${statusLabel.padEnd(36)} | Day ${ast.day}/90 · Next Slot ${ast.nextSlot}/5`);
     }
+    console.log('------------------------------------------------------------------------------');
+    console.log(`💰 Budget (${monthKey()}): $${mRec.spentUsd.toFixed(3)} / $${MONTHLY_BUDGET_USD.toFixed(2)} cap (${mRec.posts} posts: ${mRec.linkPosts} link @ $0.20, ${mRec.plainPosts} media @ $0.015)`);
+    console.log(`📅 Today  (${todayKey()}): $${dRec.spentUsd.toFixed(3)} / $${DAILY_BUDGET_USD.toFixed(2)} daily cap (${dRec.posts} posts)`);
     console.log('==============================================================================');
     return;
   }
@@ -697,6 +838,7 @@ async function main() {
     const forceSlot = args.includes('--slot') ? parseInt(args[args.indexOf('--slot') + 1], 10) : null;
     const dryRun = args.includes('--dry-run');
     const st = loadState();
+    const ledger = loadLedger();
 
     for (const h of targetAcc) {
       if (!ACTIVE_ACCOUNTS.includes(h)) {
@@ -716,8 +858,14 @@ async function main() {
       const payload = generatePostForSlot(h, ast.day, slotToRun);
       if (!payload) continue;
 
-      console.log(`\n🚀 [@${h}] Day ${ast.day}/90 · Slot ${slotToRun}/5`);
-      console.log(payload.text);
+      const budgeted = prepareBudgetedPost(h, payload.text, ledger);
+      if (budgeted.skip) {
+        console.log(`🛡️  Budget Guard skipped @${h}: ${budgeted.reason}`);
+        continue;
+      }
+
+      console.log(`\n🚀 [@${h}] Day ${ast.day}/90 · Slot ${slotToRun}/5 | Mode: ${budgeted.mode} (~$${budgeted.estCost.toFixed(3)})`);
+      console.log(budgeted.text);
       console.log(`📎 Media (${payload.mediaFiles.length}):`, payload.mediaFiles.map(f => path.basename(f)).join(', '));
 
       if (!dryRun) {
@@ -729,14 +877,16 @@ async function main() {
               mediaIds.push(id);
             }
           }
-          const tweet = await postTweet(payload.text, mediaIds, creds);
+          const tweet = await postTweet(budgeted.text, mediaIds, creds);
           const url = `https://x.com/${h}/status/${tweet.id}`;
           console.log(`✅ LIVE WITH MEDIA (${mediaIds.length} attached): ${url}`);
+          recordLedgerSpend(h, budgeted.estCost, budgeted.estCost >= COST_POST_LINK, ledger);
           ast.history.push({
             day: ast.day,
             slot: slotToRun,
             id: tweet.id,
             mediaCount: mediaIds.length,
+            estCostUsd: budgeted.estCost,
             url,
             at: new Date().toISOString()
           });

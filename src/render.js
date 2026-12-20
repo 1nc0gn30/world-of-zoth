@@ -32,11 +32,11 @@ export function initRender(canvas){
   glyphTex=glyphAtlas();
   post=new THREE.Mesh(new THREE.PlaneGeometry(2,2), new THREE.ShaderMaterial({
     uniforms:{ tScene:{value:rt.texture}, tGlyph:{value:glyphTex}, time:U.time, glitch:{value:0}, flash:{value:0}, flashCol:{value:new THREE.Color('#f5b82e')},
-      fade:{value:0}, rain:{value:0.5}, rainCol:{value:new THREE.Color('#8a6514')}, hex:{value:0}, stars:{value:1}, warm:{value:0}, scanAmt:{value:0.12}, vigAmt:{value:0.44}, bloomAmt:{value:0.42}, satAmt:{value:1.18}, shake:{value:new THREE.Vector2()} },
+      fade:{value:0}, rain:{value:0.5}, rainCol:{value:new THREE.Color('#8a6514')}, hex:{value:0}, stars:{value:1}, warm:{value:0}, scanAmt:{value:0.08}, vigAmt:{value:0.34}, bloomAmt:{value:0.38}, satAmt:{value:1.12}, moodId:{value:0}, moodIntensity:{value:0.85}, shake:{value:new THREE.Vector2()} },
     vertexShader:`varying vec2 vUv; void main(){vUv=uv; gl_Position=vec4(position.xy,0.,1.);}`,
     fragmentShader:`
       precision highp float; varying vec2 vUv;
-      uniform sampler2D tScene, tGlyph; uniform float time, glitch, flash, fade, rain, hex, stars, warm, scanAmt, vigAmt, bloomAmt, satAmt; uniform vec3 flashCol, rainCol; uniform vec2 shake;
+      uniform sampler2D tScene, tGlyph; uniform float time, glitch, flash, fade, rain, hex, stars, warm, scanAmt, vigAmt, bloomAmt, satAmt, moodId, moodIntensity; uniform vec3 flashCol, rainCol; uniform vec2 shake;
       float h1(float n){return fract(sin(n*127.1)*43758.5453);} float h2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
       float bayer(vec2 p){ int x=int(mod(p.x,4.)), y=int(mod(p.y,4.)); int i=y*4+x; float m[16]=float[16](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.); for(int k=0;k<16;k++){ if(k==i) return (m[k]+.5)/16.; } return .5; }
       void main(){
@@ -77,6 +77,71 @@ export function initRender(canvas){
         col=mix(vec3(luma),col,satAmt);
         if(mod(np.y,2.)>.5) col*=1.-scanAmt;
         vec2 cv=vUv-.5; col*=1.-dot(cv,cv)*vigAmt;
+
+        // Live GPU Mood Filters (0..7) — zero extra render passes, isolated to 3D viewport before HUD/menus
+        float mk=clamp(moodIntensity,0.,1.);
+        if(mk>0.001){
+          vec3 base=col;
+          vec3 mc=base;
+          float lum=dot(base,vec3(.2627,.6780,.0593));
+          if(moodId<0.5){
+            // 0: Clean Crisp — subtle micro-contrast clarity
+            mc=clamp((base-vec3(.02))*1.05+vec3(.01),0.,1.2);
+          } else if(moodId<1.5){
+            // 1: Cyberpunk Neon — electric cyan shadow split + magenta hot highlights + micro chromatic split
+            float ca=0.0022*mk;
+            vec3 rS=texture2D(tScene,uv+vec2(ca,0.)).rgb;
+            vec3 bS=texture2D(tScene,uv-vec2(ca,0.)).rgb;
+            vec3 chr=vec3(mix(base.r,rS.r,.35),base.g,mix(base.b,bS.b,.4));
+            vec3 shTint=vec3(0.02,0.12,0.18)*(1.-smoothstep(0.,.55,lum));
+            vec3 hiTint=vec3(0.32,0.03,0.28)*smoothstep(.35,1.0,lum);
+            mc=chr*vec3(1.06,0.98,1.22)+shTint+hiTint;
+            float nLum=dot(mc,vec3(.299,.587,.114));
+            mc=mix(vec3(nLum),mc,1.28);
+          } else if(moodId<2.5){
+            // 2: Noir Monochrome — silver-gelatin cinema B&W + high contrast + animated fine 35mm grain
+            float bw=dot(base,vec3(.26,.61,.13));
+            float scurve=smoothstep(0.03,0.94,bw);
+            bw=mix(bw,scurve,0.72);
+            float grain=(h2(floor(px)+fract(time*17.3)*100.)-.5)*0.11;
+            float vigN=1.-dot(cv,cv)*0.55;
+            mc=vec3(clamp(bw*vigN+grain,0.,1.))*vec3(0.98,0.99,1.03);
+          } else if(moodId<3.5){
+            // 3: Golden Hour — warm amber sunset glow & soft highlights
+            vec3 warmLift=vec3(0.06,0.03,0.005)*(1.-lum);
+            vec3 sun=base*vec3(1.22,0.96,0.68)+warmLift;
+            float glowH=smoothstep(.45,1.1,lum);
+            mc=sun+vec3(0.22,0.12,0.02)*glowH;
+          } else if(moodId<4.5){
+            // 4: CRT Phosphor — retro scanlines + warm green/amber phosphor triad + tube vignette
+            float scanC=0.76+0.24*sin(px.y*3.14159);
+            float triad=0.92+0.08*sin(px.x*2.094);
+            vec3 phos=vec3(base.r*0.86+base.g*0.18, base.g*1.08+base.r*0.14, base.b*0.62+base.g*0.08);
+            float tube=1.-dot(cv*1.15,cv*1.15)*0.65;
+            mc=(phos+vec3(0.01,0.035,0.012))*scanC*triad*max(0.2,tube);
+          } else if(moodId<5.5){
+            // 5: Dreamy Ethereal — pastel shadow lift + lavender-rose glow
+            vec3 lift=mix(base,vec3(lum),0.14)*0.92+vec3(0.068,0.048,0.092);
+            vec3 halo=vec3(0.16,0.09,0.20)*smoothstep(.3,1.0,lum);
+            mc=lift*vec3(1.06,0.97,1.12)+halo;
+          } else if(moodId<6.5){
+            // 6: Night Vision — tactical emerald NVG luminance + shadow gain + scanline + binocular scope
+            float gain=pow(clamp(lum*1.45+0.04,0.,1.),0.72);
+            float nvgNoise=(h2(floor(px*.5)+fract(time*23.1)*71.)-.5)*0.09;
+            float nvgScan=0.84+0.16*sin(px.y*2.6);
+            float scope=1.-smoothstep(0.36,0.68,length(cv*vec2(1.25,1.0)));
+            mc=vec3(0.08,1.0,0.34)*clamp((gain+nvgNoise)*nvgScan,0.,1.2)*(0.35+0.65*scope);
+          } else {
+            // 7: Crimson Fury — intense dark-red cinematic high-contrast mood
+            float cLum=pow(clamp(lum*1.18,0.,1.),1.15);
+            vec3 redTone=vec3(cLum*1.42+base.r*0.32, cLum*0.20+base.g*0.14, cLum*0.16+base.b*0.12);
+            float ember=smoothstep(.65,1.1,lum);
+            float furyVig=1.-dot(cv,cv)*0.68;
+            mc=(redTone+vec3(0.35,0.12,0.04)*ember)*max(0.25,furyVig);
+          }
+          col=mix(base,mc,mk);
+        }
+
         col=mix(col,flashCol,flash);
         col*=1.-fade;
         gl_FragColor=vec4(col,1.);

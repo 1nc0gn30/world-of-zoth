@@ -80,7 +80,7 @@ export function initHud3(G, api){
     H.sources.forEach(fn=>fn(z).forEach(o=>L.push(o)));
     return L; };
   // ---- compass strip ----
-  H.compass=t=>{ const X=UI.ctx, cx=480, w=460, y=6, h=40, fov=2.4; const yaw=G.cam.yaw; const vb=Math.atan2(-Math.sin(yaw),Math.cos(yaw)); // bearing the camera faces (north = -z)
+  H.compass=t=>{ const X=UI.ctx, cx=395, w=290, y=6, h=40, fov=2.4; const yaw=G.cam.yaw; const vb=Math.atan2(-Math.sin(yaw),Math.cos(yaw)); // bearing the camera faces (north = -z)
     X.fillStyle='rgba(6,5,4,.78)'; X.fillRect(cx-w/2,y,w,h); X.strokeStyle=P.DDG; X.lineWidth=1; X.strokeRect(cx-w/2+.5,y+.5,w,h);
     const toX=b=>{ let r=b-vb; r=Math.atan2(Math.sin(r),Math.cos(r)); return Math.abs(r)>fov/2?null:cx+r/(fov/2)*(w/2-8); };
     for(let d=0;d<360;d+=15){ const x=toX(d*Math.PI/180); if(x==null) continue; const major=d%90===0, mid=d%45===0; X.fillStyle=major?P.GD:P.DG; X.fillRect(Math.round(x),y+h-(major?10:mid?7:4),1,major?10:mid?7:4);
@@ -153,5 +153,8 @@ export function initHud3(G, api){
         UI.text(rTxt,936,yy+2,rCol,1,'right');
       } });
     if(MV.z!==G.zoneId&&(G.flags['seen_'+MV.z]||MV.z==='hub')){ UI.box(666,472,268,28,P.GD,'rgba(245,184,46,.14)'); UI.text(`> [P / tap] warp to ${Z.name}`,800,480,P.GD,1,'center'); }
-    UI.text(IN.touch?'drag pan · tap set waypoint · tap district · B close':'arrows pan · Q/R zoom · 1/2 district · 3 filter · P warp · M/esc close',480,522,P.DG,1,'center'); };
+    // Touch/mouse zoom buttons
+    UI.box(592,462,38,38,P.GD,'rgba(8,7,5,.92)'); UI.text('+',611,472,P.GD,2,'center'); UI.hit(592,462,38,38,()=>{ MV.zoom=Math.min(5,MV.zoom*1.25); sfx('blip'); });
+    UI.box(548,462,38,38,P.DG,'rgba(8,7,5,.92)'); UI.text('-',567,472,P.GD,2,'center'); UI.hit(548,462,38,38,()=>{ MV.zoom=Math.max(.6,MV.zoom/1.25); sfx('blip'); });
+    UI.text(IN.touch?'drag pan · +/- zoom · tap waypoint · tap district · × Close Map':'arrows/drag pan · Q/R/+/- zoom · 1/2 district · 3 filter · P warp · M/Esc/× close',480,522,P.DG,1,'center'); };
 }
