@@ -93,7 +93,7 @@ export const GB_CHAPTERS = [
     voice: 'assets/voice/gb_06_zothos.mp3',
     summary: 'Debian 13 + KDE Plasma 6 AI workstation OS vs. Amnesic RAM-only Live USB.',
     lines: [
-      'ZothOS v3.4.0 (zothos.nullai.tech) is a persistent Debian 13 Trixie + KDE Plasma 6',
+      'ZothOS v3.4.0 (zoth.tech/os) is a persistent Debian 13 Trixie + KDE Plasma 6',
       'sovereign AI workstation running 23 loopback daemons: Agent Bridge (:8102),',
       'STDP Neuro-Memory (:8094), Vaelor L1 (:8140), and Hermes-Zoth.',
       'ZothOS-Lite v1.2 boots 100% into RAM (toram) from a live USB with zero disk trace,',
@@ -107,7 +107,7 @@ export const GB_CHAPTERS = [
     voice: 'assets/voice/gb_07_studio.mp3',
     summary: '56 in-browser WebGPU utilities + 24 bare-metal CLI daemons. Zero paywalls.',
     lines: [
-      'Zoth Studio v2 (zoth.nullai.tech) ships 80 free, open-access developer tools:',
+      'Zoth Studio v2 (zoth.tech) ships 80 free, open-access developer tools:',
       '56 in-browser & WebGPU engines (JWT Inspector, Vector Search, Prompt Firewall,',
       'WebMCP Inspector, Schema Illustrator, Badge3D) plus 24 CLI/daemon workstations.',
       'Every single tool is 100% unlocked by default—zero paywalls, zero accounts,',

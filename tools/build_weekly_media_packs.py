@@ -421,7 +421,7 @@ def rebuild_all_slides():
 
     configs = [
         ("1nc0gn30", "1nc0gn30.nullai.tech", WOZ_SHOTS, old_mod.WOZ_CAROUSEL_TOPICS, "woz_arch"),
-        ("zoth_os", "zothos.nullai.tech", ZOTHOS_SHOTS, old_mod.ZOTHOS_CAROUSEL_TOPICS, "zos_arch"),
+        ("zoth_os", "zoth.tech/os", ZOTHOS_SHOTS, old_mod.ZOTHOS_CAROUSEL_TOPICS, "zos_arch"),
         ("nullaitech", "nullai.tech", NFT_SHOTS, old_mod.NFT_CAROUSEL_TOPICS, "nft_arch"),
     ]
 

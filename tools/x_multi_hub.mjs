@@ -29,8 +29,8 @@ const LEDGER_FILE = path.join(VAULT_DIR, 'x_credit_ledger.json');
 const WEEKLY_QUEUE_FILE = path.join(ROOT, 'tools', 'weekly_content_queue.json');
 const TOOL_SHOWCASES_FILE = path.join(ROOT, 'tools', 'zoth_studio_tool_showcases.json');
 
-// Active accounts right now (dinorawrai & zothstudio strictly paused)
-const ACTIVE_ACCOUNTS = ['1nc0gn30', 'zoth_os', 'nealfraziertech'];
+// Active accounts right now (dinorawrai & zothtech strictly paused until OAuth configured)
+const ACTIVE_ACCOUNTS = ['1nc0gn30', 'nullaitech', 'nealfraziertech'];
 
 // $25/mo X API Credit-Safe Budget Formula:
 //   • Post with clickable URL: $0.200  |  Native media/text post (no URL): $0.015
@@ -77,6 +77,11 @@ function getAccountCreds(handle) {
   const apiSecret = env.X_API_SECRET;
   let accessToken = env[`X_TOKEN_${upper}`];
   let accessSecret = env[`X_SECRET_${upper}`];
+  // @zoth_os was renamed to @nullaitech (same numeric X user ID 2109793409934254080)
+  if (!accessToken && h === 'nullaitech') {
+    accessToken = env.X_TOKEN_ZOTH_OS;
+    accessSecret = env.X_SECRET_ZOTH_OS;
+  }
   if (!accessToken && (h === '1nc0gn30' || h === 'default')) {
     accessToken = env.X_ACCESS_TOKEN;
     accessSecret = env.X_ACCESS_SECRET;
@@ -440,13 +445,14 @@ export function generatePostForSlot(account, day, slot) {
     }
   }
 
-  // 0b. For @zoth_os, @nealfraziertech, and @zothstudio, showcase Live Working Zoth Studio Tool Videos on Slots 1, 3, 4, 5
+  // 0b. For @nealfraziertech and @zothtech, showcase Live Working Zoth Studio Tool Videos on Slots 1, 3, 4, 5.
+  // (@nullaitech now uses its dedicated NullAI design post rotation below.)
   const poolKey = h === 'nealfraziertech' ? 'nullaitech' : h;
-  if ((h === 'zoth_os' || h === 'nealfraziertech' || h === 'zothstudio') && [1, 3, 4, 5].includes(slot) && fs.existsSync(TOOL_SHOWCASES_FILE)) {
+  if ((h === 'nealfraziertech' || h === 'zothtech') && [1, 3, 4, 5].includes(slot) && fs.existsSync(TOOL_SHOWCASES_FILE)) {
     try {
       const showcases = JSON.parse(fs.readFileSync(TOOL_SHOWCASES_FILE, 'utf8'));
       const pool = showcases.filter(item =>
-        (h === 'zothstudio' || item.account === poolKey) &&
+        (h === 'zothtech' || item.account === poolKey) &&
         item.videoFile &&
         fs.existsSync(item.videoFile)
       );
@@ -461,8 +467,8 @@ export function generatePostForSlot(account, day, slot) {
     } catch (_) {}
   }
 
-  // Check curated Weekly Content Queue (105 posts + 252 custom 1080p 4-slide carousel decks)
-  if (fs.existsSync(WEEKLY_QUEUE_FILE)) {
+  // Check curated Weekly Content Queue (skip for @nullaitech so it stays strictly NullAI design-focused)
+  if (h !== 'nullaitech' && fs.existsSync(WEEKLY_QUEUE_FILE)) {
     try {
       const q = JSON.parse(fs.readFileSync(WEEKLY_QUEUE_FILE, 'utf8'));
       const list = q.accounts && (q.accounts[h] || q.accounts[poolKey]);
@@ -521,7 +527,43 @@ export function generatePostForSlot(account, day, slot) {
     };
   }
 
-  // ── 2. @zoth_os (Strictly ZothOS Linux, Amnesic Boot, Security Enclave & Kernel) ──
+  // ── 2. @nullaitech (formerly @zoth_os — Strictly NullAI Design, Typography, Dual-Theme & Craft) ──
+  if (h === 'nullaitech') {
+    const designVideos = NFT_VIDEOS.filter(v => !v.includes('COMEDY'));
+    const fallbackPool = designVideos.length ? designVideos : NFT_VIDEOS;
+    if (slot === 1) {
+      const v = fallbackPool[dIdx % fallbackPool.length];
+      return {
+        text: `NullAI Design Note [Day ${day} · #1]\n\nHierarchy comes before decoration.\nStart with spacing, type scale, and contrast (4.5:1+ body text). Save borders, gradients, and motion for the single element that earns attention.\n\nhttps://nullai.tech #UIDesign #DesignSystems #WebDesign`,
+        mediaFiles: [v]
+      };
+    }
+    if (slot === 2) {
+      return {
+        text: `Dual-Theme Discipline [Day ${day} · #2]\n\nLight mode is not inverted dark mode.\nOn ivory (#F7F4EC), swap neon gold (#FFD700) for burnished bronze (#945B00) and white-alpha borders for warm stone hairlines so every badge stays readable.\n\n#UIDesign #Accessibility #CSS`,
+        mediaFiles: pick4Images(NFT_IMAGES, dIdx * 4)
+      };
+    }
+    if (slot === 3) {
+      return {
+        text: `Typography & Measure [Day ${day} · #3]\n\nThree font roles max:\n• Display for anchors\n• Clean grotesque for body (60–72ch)\n• Monospace strictly for labels, codes, and telemetry\n\nRestraint reads faster than ornament.\n\n#Typography #Frontend #Design`,
+        mediaFiles: pick4Images(NFT_IMAGES, dIdx * 4 + 4)
+      };
+    }
+    if (slot === 4) {
+      return {
+        text: `Verify Every Viewport [Day ${day} · #4]\n\nDesign finishes in the rendered pixels, not the stylesheet.\nCheck 375px mobile, 768px tablet, and 1440px desktop in both themes for zero overflow, clean wrapping, and legible controls before shipping.\n\n#WebDesign #UX #Frontend`,
+        mediaFiles: pick4Images(NFT_IMAGES, dIdx * 4 + 8)
+      };
+    }
+    const v2 = fallbackPool[(dIdx + 3) % fallbackPool.length];
+    return {
+      text: `Purposeful Motion [Day ${day} · #5]\n\nAnimate transform and opacity only, honor prefers-reduced-motion, and keep UI transitions brisk (< 400ms). Good motion clarifies state changes without delaying the user.\n\n#MotionDesign #ProductDesign #UI`,
+      mediaFiles: [v2]
+    };
+  }
+
+  // Legacy @zoth_os kept for manual invocation only
   if (h === 'zoth_os') {
     if (slot === 1) {
       const v = ZOTHOS_VIDEOS[dIdx % ZOTHOS_VIDEOS.length];
@@ -596,32 +638,6 @@ function loadState() {
   if (fs.existsSync(STATE_FILE)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-      if (parsed && parsed.accounts && parsed.accounts.nullaitech) {
-        // Merge mislabeled nullaitech progress back into real @nealfraziertech handle
-        const src = parsed.accounts.nullaitech;
-        const dst = parsed.accounts.nealfraziertech || { day: 1, nextSlot: 1, history: [] };
-        const seenIds = new Set((dst.history || []).map(x => x.id).filter(Boolean));
-        const mergedHist = [...(dst.history || [])];
-        for (const item of (src.history || [])) {
-          if (!item.id || !seenIds.has(item.id)) {
-            mergedHist.push({
-              ...item,
-              url: item.url ? item.url.replace('x.com/nullaitech/', 'x.com/nealfraziertech/') : item.url
-            });
-            if (item.id) seenIds.add(item.id);
-          }
-        }
-        const srcRank = (src.day || 1) * 10 + (src.nextSlot || 1);
-        const dstRank = (dst.day || 1) * 10 + (dst.nextSlot || 1);
-        parsed.accounts.nealfraziertech = {
-          day: srcRank >= dstRank ? (src.day || 1) : (dst.day || 1),
-          nextSlot: srcRank >= dstRank ? (src.nextSlot || 1) : (dst.nextSlot || 1),
-          paused: false,
-          history: mergedHist
-        };
-        delete parsed.accounts.nullaitech;
-        saveState(parsed);
-      }
       return parsed;
     } catch (_) {}
   }

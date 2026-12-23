@@ -75,7 +75,7 @@ ZOTHOS_VIDEOS = [
             ("STAGE 02 // VOLATILE OVERLAYFS ROOT", "mount -t overlay overlay -o lowerdir=/run/live/rootfs", "/home/zoth/nullaitech-upgrade/art-v2/zoth-os-website/zoth-os-website-hero-16x9.png",
              ["All runtime writes stay strictly inside volatile DDR4/DDR5 RAM", "Zero swap partition creation—hibernation & core dumps disabled", "Power-off triggers immediate cryptographic memory page scrub"]),
             ("STAGE 03 // 110 LOCAL CLI & MCP BINARIES", "/usr/local/bin/zoth-*  &&  systemctl status zoth-mcp", "/home/zoth/NullAITech/video-production/tool-69-zoth-os/thumbnail.jpg",
-             ["110 sovereign developer & security CLI tools pre-linked in PATH", "Zero cloud telemetry daemons, zero background auto-updaters", "Download ISO & build scripts at github.com/1nc0gn30/zoth-os"])
+             ["110 sovereign developer & security CLI tools pre-linked in PATH", "Zero cloud telemetry daemons, zero background auto-updaters", "Download ISO & build scripts at github.com/NullAITech/zoth-os"])
         ]
     },
     {
@@ -154,7 +154,7 @@ ZOTHOS_VIDEOS = [
              ["Every tool supports --json, --quiet, and deterministic exit codes", "Zero bloated Electron wrappers required for core CLI workflows", "Dual-linked in /usr/local/bin and chroot ISO tree"]),
             ("STAGE 02 // REAL-TIME KERNEL & MEMORY TELEMETRY", "zoth-sysmon --interval 250ms --export-prom", "/home/zoth/nullaitech-upgrade/art-v2/payload-entropy-studio/payload-entropy-studio-hero-16x9.png",
              ["Tracks slab allocations, page faults, and NVMe IOPS in real time", "Detects anomalous syscall bursts via eBPF tracepoints", "Exports clean Markdown & JSON audit reports in 1 click"]),
-            ("STAGE 03 // BOOT THE SOVEREIGN ISO TODAY", "git clone https://github.com/1nc0gn30/zoth-os", "/home/zoth/nullaitech-upgrade/art-v2/zoth-os/zoth-os-hero-16x9.png",
+            ("STAGE 03 // BOOT THE SOVEREIGN ISO TODAY", "git clone https://github.com/NullAITech/zoth-os", "/home/zoth/nullaitech-upgrade/art-v2/zoth-os/zoth-os-hero-16x9.png",
              ["Self-contained live-build pipeline builds a bootable hybrid ISO", "Runs on bare metal, QEMU/KVM, Proxmox, or USB Ventoy drives", "Follow @zoth_os for daily kernel & security engineering deep dives"])
         ]
     }
@@ -610,8 +610,8 @@ def build_high_end_infographics():
              [("CHROOT HOOKS", "Modular .hook.chroot scripts configure services deterministically"),
               ("HYBRID MBR/GPT", "isohybrid + grub-efi boots seamlessly on legacy BIOS & UEFI"),
               ("ASSET INTEGRITY", "Automated pre-flight check validates icons, cursors & binaries"),
-              ("OPEN SOURCE", "Clone, audit, and customize at github.com/1nc0gn30/zoth-os")],
-             "REPO: github.com/1nc0gn30/zoth-os"),
+              ("OPEN SOURCE", "Clone, audit, and customize at github.com/NullAITech/zoth-os")],
+             "REPO: github.com/NullAITech/zoth-os"),
         ],
         "nullaitech": [
             ("nft_arch_01_zerodep.jpg", (56, 189, 248), "NULLAI PLATFORM // SYSTEMS BLUEPRINT #01",
